@@ -6,28 +6,84 @@ import java.io.InputStream
 import java.util.zip.CRC32
 
 /**
- * Caches each ROM's CRC32 (keyed by URI, invalidated when size or modified time
- * change) so the library hashes a ROM at most once. Pure, no Android deps.
+ * Caches what the library learns about each ROM — its header (title, game code,
+ * platform) and CRC32 — keyed by URI and invalidated when size or modified time
+ * change, so the library opens a ROM only when it is new or changed. Pure, no Android deps.
+ *
+ * The parsed file is held in memory and shared by every [RomIndex] on the same file,
+ * so lookups never re-read the JSON. Header puts are buffered until [save].
  */
 class RomIndex(private val file: File) {
 
-    private fun load(): JSONObject =
-        if (file.exists() && file.length() > 0) runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject()) else JSONObject()
+    /** What [RomEntry.fromHeader] needs from a ROM, without opening it again. */
+    data class Header(val title: String, val gameCode: String, val platform: Platform)
 
-    fun crc32(key: String, size: Long, lastModified: Long): Long? {
-        val entry = load().optJSONObject(key) ?: return null
-        if (entry.optLong("size", -1) != size || entry.optLong("modified", -1) != lastModified) return null
-        return entry.optLong("crc32", -1).takeIf { it >= 0 }
+    private val path = file.absolutePath
+
+    private fun json(): JSONObject = cache.getOrPut(path) {
+        if (file.exists() && file.length() > 0) runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject()) else JSONObject()
     }
 
-    fun put(key: String, size: Long, lastModified: Long, crc32: Long) {
-        val json = load()
-        json.put(key, JSONObject().put("size", size).put("modified", lastModified).put("crc32", crc32))
+    /** The entry for [key] if the file is unchanged since it was stored. */
+    private fun current(key: String, size: Long, lastModified: Long): JSONObject? {
+        val entry = json().optJSONObject(key) ?: return null
+        if (entry.optLong("size", -1) != size || entry.optLong("modified", -1) != lastModified) return null
+        return entry
+    }
+
+    /** The entry for [key], kept if the file is unchanged, else a fresh one for its new size and time. */
+    private fun entryFor(key: String, size: Long, lastModified: Long): JSONObject =
+        current(key, size, lastModified)
+            ?: JSONObject().put("size", size).put("modified", lastModified).also { json().put(key, it) }
+
+    fun crc32(key: String, size: Long, lastModified: Long): Long? = synchronized(lock) {
+        current(key, size, lastModified)?.optLong("crc32", -1)?.takeIf { it >= 0 }
+    }
+
+    fun put(key: String, size: Long, lastModified: Long, crc32: Long) = synchronized(lock) {
+        entryFor(key, size, lastModified).put("crc32", crc32)
+        write()
+    }
+
+    fun header(key: String, size: Long, lastModified: Long): Header? = synchronized(lock) {
+        val entry = current(key, size, lastModified) ?: return null
+        val platform = Platform.byId(entry.optString("platform", "")) ?: return null
+        if (!entry.has("title")) return null
+        Header(entry.optString("title"), entry.optString("code"), platform)
+    }
+
+    /** Buffered: call [save] after a batch. */
+    fun putHeader(key: String, size: Long, lastModified: Long, header: Header) = synchronized(lock) {
+        entryFor(key, size, lastModified)
+            .put("title", header.title).put("code", header.gameCode).put("platform", header.platform.id)
+        dirtyPaths += path
+    }
+
+    /** Drops entries whose key isn't in [keep] (ROMs deleted or moved, folders removed). Buffered. */
+    fun retainOnly(keep: Set<String>) = synchronized(lock) {
+        val json = json()
+        val stale = json.keys().asSequence().filter { it !in keep }.toList()
+        if (stale.isNotEmpty()) {
+            stale.forEach(json::remove)
+            dirtyPaths += path
+        }
+    }
+
+    fun save() = synchronized(lock) {
+        if (path in dirtyPaths) write()
+    }
+
+    private fun write() {
         file.parentFile?.mkdirs()
-        file.writeText(json.toString())
+        file.writeText(json().toString())
+        dirtyPaths -= path
     }
 
     companion object {
+        private val lock = Any()
+        private val cache = HashMap<String, JSONObject>()
+        private val dirtyPaths = HashSet<String>()
+
         fun crc32Of(bytes: ByteArray): Long = CRC32().apply { update(bytes) }.value
 
         fun crc32Of(input: InputStream): Long {

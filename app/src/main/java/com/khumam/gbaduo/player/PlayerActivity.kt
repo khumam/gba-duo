@@ -15,6 +15,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Toast
+import java.util.concurrent.atomic.AtomicReference
 import com.khumam.gbaduo.R
 import com.khumam.gbaduo.companion.android.CompanionOverlay
 import com.khumam.gbaduo.achievements.AchievementPopups
@@ -325,7 +326,14 @@ class PlayerActivity : Activity() {
         val gameName = GameTitle.display(intent.getStringExtra(EXTRA_ROM_FILE_NAME).orEmpty(), header.title)
         emu.onWriteConsentNeeded = { runOnUiThread { askWriteConsent(manifest, gameName, storage, fingerprint) } }
         emu.activePack = manifest
-        emu.onSnapshot = { snapshot -> runOnUiThread { companionScreen?.update(snapshot) } }
+        // Each snapshot is the whole screen's state, so only the newest matters: while one is waiting for the UI
+        // thread, a newer one replaces it instead of queueing behind it (a slow device fell further and further behind).
+        val pendingSnapshot = AtomicReference<Map<String, Any?>?>(null)
+        emu.onSnapshot = { snapshot ->
+            if (pendingSnapshot.getAndSet(snapshot) == null) {
+                runOnUiThread { pendingSnapshot.getAndSet(null)?.let { companionScreen?.update(it) } }
+            }
+        }
         // Taps on the companion screen reach the pack's Lua through the emu thread.
         emu.onActionResult = { result -> runOnUiThread { companionScreen?.applyScriptResult(result) } }
         controller.onUiChange = emu::setUiState

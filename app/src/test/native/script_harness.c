@@ -680,6 +680,95 @@ static void has_hooks_only_when_defined(void) {
     CHECK(!gbaduo_game_has("frame"));
 }
 
+/* A GBA header: title "POKEMON FIRE", code BPRE, software version 1. */
+static void fake_gba_header(void) {
+    static uint8_t header[0xC0];
+    memset(header, 0, sizeof(header));
+    memcpy(&header[0xA0], "POKEMON FIRE", 12);
+    memcpy(&header[0xAC], "BPRE", 4);
+    header[0xBC] = 1;
+    fake_set_rom(header, sizeof(header));
+    fake_crc32 = 0xDD88761Cu;
+}
+
+static void game_table_names_the_rom(void) {
+    fake_reset(GBADUO_BUS_GBA);
+    fake_gba_header();
+    load("actions = {}\n"
+         "function update() return { code = game.code, title = game.title, version = game.version,\n"
+         "  crc = string.format('%08x', game.crc32), platform = game.platform } end\n");
+    char* tick = gbaduo_script_tick();
+    CHECK(json_has(tick, "\"code\":\"BPRE\""));
+    CHECK(json_has(tick, "\"title\":\"POKEMON FIRE\""));
+    CHECK(json_has(tick, "\"version\":1"));
+    CHECK(json_has(tick, "\"crc\":\"dd88761c\""));
+    CHECK(json_has(tick, "\"platform\":\"gba\""));
+    free(tick);
+
+    /* no variant picked: game.variant is nil */
+    load("actions = {}\nfunction update() return { variant = game.variant or 'none' } end\n");
+    tick = gbaduo_script_tick();
+    CHECK(json_has(tick, "\"variant\":\"none\""));
+    free(tick);
+
+    /* the app's pick reaches the next load as game.variant; a bad id counts as none */
+    gbaduo_script_set_variant("us11");
+    load("actions = {}\nfunction update() return { variant = game.variant or 'none' } end\n");
+    char* picked = gbaduo_script_tick();
+    CHECK(json_has(picked, "\"variant\":\"us11\""));
+    free(picked);
+    gbaduo_script_set_variant("../evil");
+    load("actions = {}\nfunction update() return { variant = game.variant or 'none' } end\n");
+    picked = gbaduo_script_tick();
+    CHECK(json_has(picked, "\"variant\":\"none\""));
+    free(picked);
+    gbaduo_script_set_variant(NULL);
+
+    /* game.lua's sandbox has it too */
+    gload("function frame() if game.code == 'BPRE' and game.version == 1 then mem.write8(0x02000000, 9) end end\n");
+    CHECK(gbaduo_game_frame(1, 240, 160, 0, 0, true));
+    CHECK(fake_peek(0x02000000) == 9);
+    gbaduo_game_unload();
+    gbaduo_script_unload();
+}
+
+static void probe_says_whether_the_rom_fits(void) {
+    char reason[64];
+    fake_reset(GBADUO_BUS_GBA);
+    fake_gba_header();
+
+    load("x = 1\n"); /* no probe(): supported */
+    CHECK(gbaduo_script_probe(reason, sizeof(reason)) == 1);
+
+    load("function probe() return game.code == 'BPRE' end\n");
+    CHECK(gbaduo_script_probe(reason, sizeof(reason)) == 1);
+
+    load("function probe() return false, 'needs Rev 0, this is Rev ' .. game.version end\n");
+    CHECK(gbaduo_script_probe(reason, sizeof(reason)) == 0);
+    CHECK(strcmp(reason, "needs Rev 0, this is Rev 1") == 0);
+
+    load("function probe() return nil end\n"); /* no reason given */
+    CHECK(gbaduo_script_probe(reason, sizeof(reason)) == 0);
+    CHECK(reason[0] == '\0');
+
+    load("function probe() error('bad table') end\n");
+    CHECK(gbaduo_script_probe(reason, sizeof(reason)) == -1);
+    CHECK(strstr(gbaduo_script_last_error(), "bad table") != NULL);
+
+    /* read-only */
+    load("function probe() local ok = mem.write8(0x02000010, 5); return true end\n");
+    CHECK(gbaduo_script_probe(reason, sizeof(reason)) == 1);
+    CHECK(fake_peek(0x02000010) == 0);
+
+    /* a long reason is cut, not overrun */
+    load("function probe() return false, string.rep('x', 500) end\n");
+    CHECK(gbaduo_script_probe(reason, sizeof(reason)) == 0);
+    CHECK(strlen(reason) == sizeof(reason) - 1);
+
+    gbaduo_script_unload();
+    CHECK(gbaduo_script_probe(reason, sizeof(reason)) == 1);
+}
+
 static void frame_receives_view(void) {
     fake_reset(GBADUO_BUS_GBA);
     gload("function frame(v) mem.write32(0x02000000, v.frame); mem.write16(0x02000004, v.width); mem.write16(0x02000006, v.left) end\n");
@@ -975,6 +1064,8 @@ int main(void) {
     unloading_one_leaves_the_other();
     game_load_failure_leaves_companion_alone();
     has_hooks_only_when_defined();
+    game_table_names_the_rom();
+    probe_says_whether_the_rom_fits();
     wide_chunk_layers_are_read_and_checked();
     wide_sprite_marker_bpp_and_vflip_are_read();
     wide_bounds_are_read_and_checked();

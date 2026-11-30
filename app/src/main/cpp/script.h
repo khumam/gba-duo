@@ -6,6 +6,7 @@
 #define GBADUO_SCRIPT_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "wide.h"
@@ -23,8 +24,22 @@ struct lua_State;
 /** Pushes an action's arguments (exactly as many as announced) onto [L]. */
 typedef void (*gbaduo_push_args)(struct lua_State* L, void* userdata);
 
+/**
+ * The manifest variant id ([a-z0-9-], up to 64 chars) both sandboxes see as `game.variant` from their next load on;
+ * NULL, "" or anything else = none (`game.variant` is nil).
+ */
+void gbaduo_script_set_variant(const char* id);
+
 /** Replaces any loaded script with [source]; runs its top level, then init(). False on failure. */
 bool gbaduo_script_load(const char* source, const char* packDir);
+
+/**
+ * The pack's optional probe(): whether it supports the running ROM (see the `game` table). Call once after
+ * gbaduo_script_load. 1 = supported, or no probe() / no script; 0 = not supported, with the second value probe()
+ * returned (if a string) copied into [reason]; -1 = probe() raised an error (the reason in
+ * gbaduo_script_last_error()). Read-only: mem.write* is refused, as in update().
+ */
+int gbaduo_script_probe(char* reason, size_t size);
 
 /** update(ui) as malloc'd JSON (free it), or NULL on failure. */
 char* gbaduo_script_tick(void);

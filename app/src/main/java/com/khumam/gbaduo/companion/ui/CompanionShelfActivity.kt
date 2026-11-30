@@ -641,7 +641,7 @@ class CompanionShelfActivity : PixelPage() {
 
     private fun apply(card: CompanionCard) {
         val region = when (card) {
-            is CompanionCard.Installed -> if (card.otherRegion) card.pack.gameCodes to card.pack.canWriteMemory else null
+            is CompanionCard.Installed -> if (card.otherRegion) card.pack.allGameCodes to card.pack.canWriteMemory else null
             is CompanionCard.Web -> if (card.otherRegion) card.pack.games.map { it.gameCode } to card.pack.canModifyGame else null
             CompanionCard.Import -> null
         }

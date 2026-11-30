@@ -68,6 +68,25 @@ uint32_t gbaduo_bus_read32(uint32_t address) {
     return (uint32_t) gbaduo_bus_read16(address) | (uint32_t) gbaduo_bus_read16(address + 2) << 16;
 }
 
+uint32_t fake_crc32 = 0;
+
+/* GBA: the 4 header bytes at 0xAC of the fake ROM, like mGBA; GB: "" (the harness has no cartridge header). */
+void gbaduo_bus_game_code(char out[9]) {
+    memset(out, 0, 9);
+    if (fake_platform == GBADUO_BUS_GBA && rom && romSize >= 0xB0) memcpy(out, &rom[0xAC], 4);
+}
+
+uint32_t gbaduo_bus_crc32(void) {
+    return fake_platform == GBADUO_BUS_NONE ? 0 : fake_crc32;
+}
+
+void fake_set_rom(const uint8_t* bytes, size_t size) {
+    free(rom);
+    rom = malloc(size);
+    romSize = rom ? size : 0;
+    if (rom) memcpy(rom, bytes, size);
+}
+
 void gbaduo_bus_write8(uint32_t address, uint8_t value) {
     fake_writes++;
     *cell(address) = value;

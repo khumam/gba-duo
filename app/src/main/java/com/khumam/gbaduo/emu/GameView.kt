@@ -85,11 +85,15 @@ class GameView(context: Context, attrs: AttributeSet? = null) : GLSurfaceView(co
 
     // The last finished frame, copied out of the core's buffer: the core starts drawing the next frame into
     // [frameBuffer] while the GL thread may still be (or, after a setting change, again) uploading, which tore the picture.
+    // Three copies, so neither thread waits on the other's work: the emu thread fills [back] with no lock held, then
+    // swaps it with [ready]; the GL thread swaps [ready] into [glFrame] and uploads that with no lock held. The lock
+    // only guards the swaps (the GPU upload used to hold it, and the emu thread waited for it every frame).
     private val frameLock = Any()
-    private var shown: ByteBuffer? = null
-    private var shownWidth = 0
-    private var shownHeight = 0
-    private var shownSeq = 0L       // bumped for every frame the core finishes, so the GL thread uploads (and filters) each once
+    private var back: ByteBuffer? = null       // emu thread only
+    private var ready: ByteBuffer? = null      // under frameLock
+    private var readyWidth = 0
+    private var readyHeight = 0
+    private var readySeq = 0L       // bumped for every frame the core finishes, so the GL thread uploads (and filters) each once
 
     /** Call from the emu thread after each frame; keeps a copy of it and schedules a redraw on the GL thread. */
     fun postFrame() {
@@ -97,16 +101,21 @@ class GameView(context: Context, attrs: AttributeSet? = null) : GLSurfaceView(co
         val (width, height) = renderer.videoSize
         val bytes = width * height * 4
         if (source != null && bytes > 0 && bytes <= source.capacity()) {
+            val copy = back?.takeIf { it.capacity() >= bytes }
+                ?: ByteBuffer.allocateDirect(source.capacity()).order(ByteOrder.nativeOrder())
+            // Only this thread reads [frameBuffer], so its position and limit are set directly (no view per frame).
+            source.clear()
+            source.limit(bytes)
+            copy.clear()
+            copy.put(source)
+            copy.clear()
+            source.clear()
             synchronized(frameLock) {
-                val copy = shown?.takeIf { it.capacity() >= bytes }
-                    ?: ByteBuffer.allocateDirect(source.capacity()).order(ByteOrder.nativeOrder()).also { shown = it }
-                val view = source.duplicate().apply { clear(); limit(bytes) }
-                copy.clear()
-                copy.put(view)
-                copy.clear()
-                shownWidth = width
-                shownHeight = height
-                shownSeq++
+                back = ready
+                ready = copy
+                readyWidth = width
+                readyHeight = height
+                readySeq++
             }
         }
         requestRender()
@@ -134,6 +143,10 @@ class GameView(context: Context, attrs: AttributeSet? = null) : GLSurfaceView(co
 
     /** The surface's size in pixels (0 x 0 until it exists), for [WideView]. Thread-safe. */
     val surfaceSize: Pair<Int, Int> get() = renderer.surfaceWidth to renderer.surfaceHeight
+
+    /** [surfaceSize]'s parts, for the emu thread's every-frame check (no Pair per frame). Thread-safe. */
+    val surfaceWidth: Int get() = renderer.surfaceWidth
+    val surfaceHeight: Int get() = renderer.surfaceHeight
 
     val integerScaling: Boolean get() = renderer.integerScale
 
@@ -214,6 +227,12 @@ class GameView(context: Context, attrs: AttributeSet? = null) : GLSurfaceView(co
         private var uploadedSeq = -1L
         private var uploadedWidth = 0
         private var uploadedHeight = 0
+
+        // The frame this thread owns (taken from [ready]); it stays here, so a new GL context can upload it again.
+        private var glFrame: ByteBuffer? = null
+        private var glWidth = 0
+        private var glHeight = 0
+        private var glSeq = 0L
 
         // The zoom: the game frame's rectangle (x, y, width, height in GL window pixels) as last shown, and the
         // animation from [zoomFrom] to wherever it should be now, drawn through an offscreen picture the size of the screen.
@@ -350,24 +369,33 @@ class GameView(context: Context, attrs: AttributeSet? = null) : GLSurfaceView(co
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
             synchronized(frameLock) {
-                val buffer = shown ?: return
-                videoWidth = shownWidth
-                videoHeight = shownHeight
-                if (videoWidth <= 0 || videoHeight <= 0) return
-                if (shownSeq != uploadedSeq) {
-                    buffer.clear()
-                    if (videoWidth == uploadedWidth && videoHeight == uploadedHeight) {
-                        GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, videoWidth, videoHeight, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buffer)
-                    } else {
-                        GLES20.glTexImage2D(
-                            GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, videoWidth, videoHeight, 0,
-                            GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buffer,
-                        )
-                        uploadedWidth = videoWidth
-                        uploadedHeight = videoHeight
-                    }
-                    uploadedSeq = shownSeq
+                // Take the newest finished frame; the one this thread held goes back for the emu thread to refill.
+                if (readySeq != glSeq && ready != null) {
+                    val newest = ready
+                    ready = glFrame
+                    glFrame = newest
+                    glWidth = readyWidth
+                    glHeight = readyHeight
+                    glSeq = readySeq
                 }
+            }
+            val buffer = glFrame ?: return
+            videoWidth = glWidth
+            videoHeight = glHeight
+            if (videoWidth <= 0 || videoHeight <= 0) return
+            if (glSeq != uploadedSeq) {
+                buffer.clear()
+                if (videoWidth == uploadedWidth && videoHeight == uploadedHeight) {
+                    GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, videoWidth, videoHeight, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buffer)
+                } else {
+                    GLES20.glTexImage2D(
+                        GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, videoWidth, videoHeight, 0,
+                        GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buffer,
+                    )
+                    uploadedWidth = videoWidth
+                    uploadedHeight = videoHeight
+                }
+                uploadedSeq = glSeq
             }
             frameWidth = videoWidth
             frameHeight = videoHeight

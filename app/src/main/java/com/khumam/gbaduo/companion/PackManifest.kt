@@ -1,5 +1,6 @@
 package com.khumam.gbaduo.companion
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 data class ValueSpec(
@@ -10,6 +11,27 @@ data class ValueSpec(
     val mask: Long?,
     val shift: Int,
 )
+
+/**
+ * One build of the game a pack can read (`match.variants[]`): a region, a revision, or one patched ROM. The app
+ * hands the first variant that fits the running ROM to the scripts as `game.variant`, so one pack can carry an
+ * address table per build (`pack.require("addr-" .. game.variant)`).
+ */
+data class PackVariant(
+    val id: String,
+    val gameCodes: List<String>,
+    /** Header software versions (0 = 1.0, 1 = Rev 1); empty = any. */
+    val versions: List<Int> = emptyList(),
+    /** Whole-ROM CRC32s; empty = any. */
+    val crc32s: List<Long> = emptyList(),
+) {
+    /** Whether a ROM with this code and checksum is one of this variant's (the version is only known in game). */
+    fun matches(gameCode: String, crc32: Long): Boolean =
+        gameCode in gameCodes && (crc32s.isEmpty() || crc32 in crc32s)
+
+    fun matches(gameCode: String, version: Int, crc32: Long): Boolean =
+        matches(gameCode, crc32) && (versions.isEmpty() || version in versions)
+}
 
 data class PackManifest(
     val id: String,
@@ -29,29 +51,49 @@ data class PackManifest(
     val permissions: Set<String> = emptySet(),
     /** The pack's game.lua (relative to the pack root), run against the game itself every frame; see [GameScriptAccess]. */
     val gameScriptFile: String? = null,
+    /** `match.variants`, in the manifest's order (the first that fits wins); see [PackVariant]. */
+    val variants: List<PackVariant> = emptyList(),
+    /** The screen the pack was drawn for and how it fits another one (`screen`, optional); see [PackScreen]. */
+    val screen: PackScreen = PackScreen.DEFAULT,
 ) {
     /** The pack's actions may change the game's RAM (`mem.write*`), once the player allows it. */
     val canWriteMemory: Boolean get() = MEMORY_WRITE in permissions
 
-    /** [crc32] ignored (any match) when this pack declares no CRCs. */
+    /** Every game code the pack is made for: the top-level `gameCode` list and each variant's. */
+    val allGameCodes: List<String> get() = (gameCodes + variants.flatMap { it.gameCodes }).distinct()
+
+    /**
+     * The top-level `gameCode`/`crc32` lists (crc32 ignored when the pack declares none) or any variant. A variant's
+     * `version` isn't checked here (the library only knows code and checksum); [variantFor] picks one in game.
+     */
     fun matches(gameCode: String, crc32: Long): Boolean =
-        gameCode in gameCodes && (crc32s.isEmpty() || crc32 in crc32s)
+        (gameCode in gameCodes && (crc32s.isEmpty() || crc32 in crc32s)) || variants.any { it.matches(gameCode, crc32) }
+
+    /** The first variant made for this exact ROM, or null (no variants, or the pack was assigned to another build). */
+    fun variantFor(gameCode: String, version: Int, crc32: Long): PackVariant? =
+        variants.firstOrNull { it.matches(gameCode, version, crc32) }
 
     /**
      * Same game, another region or revision (GBA codes share their first three letters), for a pack that doesn't pin
-     * ROM checksums: a checksum belongs to one ROM, so a pack that lists CRCs is never offered to another region.
+     * ROM checksums: a checksum belongs to one ROM, so codes listed only with CRCs are never offered to another region.
      */
-    fun matchesOtherRegion(gameCode: String): Boolean =
-        crc32s.isEmpty() && gameCode !in gameCodes && gameCodes.any { sameGame(it, gameCode) }
+    fun matchesOtherRegion(gameCode: String): Boolean {
+        if (gameCode in allGameCodes) return false
+        val unpinned = (if (crc32s.isEmpty()) gameCodes else emptyList()) +
+            variants.filter { it.crc32s.isEmpty() }.flatMap { it.gameCodes }
+        return unpinned.any { sameGame(it, gameCode) }
+    }
 
     class InvalidManifestException(message: String) : Exception(message)
 
     companion object {
-        /** 1: original format. 2: adds `styles` (CSS). 3: adds `permissions`. 4: adds `gameScript`. */
-        const val SUPPORTED_FORMAT_VERSION = 4
+        /** 1: original format. 2: adds `styles` (CSS). 3: adds `permissions`. 4: adds `gameScript`. 5: adds `match.variants`. */
+        const val SUPPORTED_FORMAT_VERSION = 5
         private const val STYLES_FORMAT_VERSION = 2
         private const val PERMISSIONS_FORMAT_VERSION = 3
         private const val GAME_SCRIPT_FORMAT_VERSION = 4
+        private const val VARIANTS_FORMAT_VERSION = 5
+        private const val MAX_VARIANTS = 64
 
         const val MEMORY_WRITE = "memory-write"
 
@@ -90,6 +132,7 @@ data class PackManifest(
             val crc32s = match.optJSONArray("crc32")?.let { arr ->
                 (0 until arr.length()).map { hex(arr.getString(it)) }
             } ?: emptyList()
+            val variants = parseVariants(match, formatVersion)
 
             val valuesJson = root.optJSONObject("values") ?: JSONObject()
             val values = valuesJson.keys().asSequence().associateWith { key ->
@@ -138,7 +181,44 @@ data class PackManifest(
                 styleFiles = styleFiles,
                 permissions = permissions,
                 gameScriptFile = gameScriptFile,
+                variants = variants,
+                screen = PackScreen.parse(root.optJSONObject("screen")),
             )
+        }
+
+        /** A string or a list of strings, as `gameCode` may be written either way inside a variant. */
+        private fun stringOrList(obj: JSONObject, key: String): List<String> = when (val v = obj.opt(key)) {
+            null, JSONObject.NULL -> emptyList()
+            is JSONArray -> (0 until v.length()).map { v.getString(it) }
+            else -> listOf(v.toString())
+        }
+
+        private fun parseVariants(match: JSONObject, formatVersion: Int): List<PackVariant> {
+            val arr = match.optJSONArray("variants") ?: return emptyList()
+            if (formatVersion < VARIANTS_FORMAT_VERSION) {
+                throw InvalidManifestException("'variants' needs formatVersion $VARIANTS_FORMAT_VERSION")
+            }
+            if (arr.length() > MAX_VARIANTS) throw InvalidManifestException("At most $MAX_VARIANTS variants")
+            val seen = mutableSetOf<String>()
+            return (0 until arr.length()).map { i ->
+                val v = arr.optJSONObject(i) ?: throw InvalidManifestException("Variant $i is not an object")
+                val id = v.optString("id", "")
+                if (!isValidId(id)) throw InvalidManifestException("Variant $i needs an 'id' of a-z, 0-9 and '-'")
+                if (!seen.add(id)) throw InvalidManifestException("Variant id '$id' is used twice")
+                val codes = stringOrList(v, "gameCode")
+                if (codes.isEmpty()) throw InvalidManifestException("Variant '$id' needs a 'gameCode'")
+                val versions = when (val ver = v.opt("version")) {
+                    null, JSONObject.NULL -> emptyList()
+                    is JSONArray -> (0 until ver.length()).map { ver.getInt(it) }
+                    is Number -> listOf(ver.toInt())
+                    else -> throw InvalidManifestException("Variant '$id': 'version' must be a number or a list of numbers")
+                }
+                if (versions.any { it !in 0..255 }) throw InvalidManifestException("Variant '$id': 'version' is 0 to 255")
+                val crcs = stringOrList(v, "crc32").map {
+                    runCatching { hex(it) }.getOrElse { _ -> throw InvalidManifestException("Variant '$id': bad crc32 '$it'") }
+                }
+                PackVariant(id, codes, versions, crcs)
+            }
         }
     }
 }

@@ -41,7 +41,7 @@ class CompanionController(
 ) {
     private sealed class Content {
         data class Message(val text: String) : Content()
-        class Pack(val tree: CompanionTree, val platform: AndroidCompanionPlatform) : Content()
+        class Pack(val tree: CompanionTree, val platform: AndroidCompanionPlatform, val screen: PackScreen) : Content()
     }
 
     private var content: Content by mutableStateOf(message(context.getString(R.string.no_companion_pack)))
@@ -66,7 +66,7 @@ class CompanionController(
     fun Content() {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             when (val c = content) {
-                is Content.Pack -> CompanionScreen(c.tree, c.platform, onTextFocus = ::textFocusChanged)
+                is Content.Pack -> CompanionScreen(c.tree, c.platform, onTextFocus = ::textFocusChanged, screen = c.screen)
                 is Content.Message -> BasicText(
                     text = c.text,
                     modifier = Modifier.align(Alignment.Center),
@@ -92,11 +92,28 @@ class CompanionController(
 
     private fun message(text: String) = Content.Message("$gameTitle\n$gameCode · ${"%08x".format(crc32)}\n\n$text")
 
+    /** Name and id of the pack last passed to [showPack]. */
+    private var packName: String = ""
+    private var packId: String? = null
+
+    /** The pack's probe() turned this ROM down ([reason] is what it said, if anything): say so instead of its layout. */
+    private fun showUnsupported(reason: String?) {
+        if (content is Content.Message) return
+        val lines = listOfNotNull(
+            context.getString(R.string.companion_pack_unsupported, packName),
+            reason?.takeIf { it.isNotBlank() },
+            context.getString(R.string.companion_pack_unsupported_hint),
+        )
+        content = message(lines.joinToString("\n\n"))
+    }
+
     /**
      * Call when a pack is assigned (or re-assigned). False if its layout couldn't
      * be loaded (the screen then explains why instead).
      */
     fun showPack(manifest: PackManifest, packDir: File): Boolean {
+        packName = manifest.name
+        packId = manifest.id
         content = runCatching {
             val layout = LayoutParser.parseWithWarnings(File(packDir, manifest.layoutFile).readText())
             logWarnings(manifest.layoutFile, layout.warnings)
@@ -107,7 +124,7 @@ class CompanionController(
             tree.onUiChange = { onUiChange(it) }
             tree.onCall = { name, args -> onScriptCall(name, args) }
             logWarnings("styles", tree.warnings)
-            Content.Pack(tree, platform)
+            Content.Pack(tree, platform, manifest.screen)
         }.getOrElse { error ->
             Log.e(TAG, "Could not load layout of pack '${manifest.id}'", error)
             content = message("${manifest.name}: ${error.message}")
@@ -122,6 +139,12 @@ class CompanionController(
      * after the data is applied — see [CompanionTree.updateFromScript].
      */
     fun update(values: Map<String, Any?>) {
+        if (CompanionSnapshot.UNSUPPORTED_KEY in values) {
+            if (values[CompanionSnapshot.UNSUPPORTED_PACK_KEY] == packId) {
+                showUnsupported(values[CompanionSnapshot.UNSUPPORTED_KEY] as? String)
+            }
+            return
+        }
         val tree = (content as? Content.Pack)?.tree ?: return
         val warnings = mutableListOf<String>()
         tree.updateFromScript(values, warnings)

@@ -1,15 +1,20 @@
 package com.khumam.gbaduo.emu
 
+import android.os.Process
 import android.util.Log
 import com.khumam.gbaduo.achievements.RetroAchievements
 import com.khumam.gbaduo.companion.CompanionSnapshot
 import com.khumam.gbaduo.companion.LuaScript
 import com.khumam.gbaduo.companion.NativeCoreMemoryReader
 import com.khumam.gbaduo.companion.PackManifest
+import com.khumam.gbaduo.companion.PackVariant
+import com.khumam.gbaduo.companion.RomVersion
 import com.khumam.gbaduo.companion.WideMode
 import com.khumam.gbaduo.companion.WideState
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Owns the native core for one play session. Runs frames paced to the GBA's
@@ -47,7 +52,7 @@ class EmuThread(
     /** Must be set alongside [activePack] — where its `manifest.scriptFile` (if any) lives. */
     @Volatile var activePackDir: File? = null
 
-    /** Called on the emu thread (not main thread) with each new snapshot. */
+    /** Called on the snapshot worker thread (not the main thread, not the emu thread) with each new snapshot, in order. */
     @Volatile var onSnapshot: ((Map<String, Any?>) -> Unit)? = null
 
     /** Called on the emu thread with what a script action returned (UI actions for the companion screen). */
@@ -135,6 +140,8 @@ class EmuThread(
     private var framesSinceSnapshot = 0
     private var scriptLoadedForPack: PackManifest? = null
     private var scriptActive = false
+    /** Non-null when the pack's `probe()` turned this ROM down: why (maybe ""). Its scripts then stay unloaded. */
+    private var unsupportedReason: String? = null
 
     private var gameScriptLoadedForPack: PackManifest? = null
     private var gameFrameHook = false
@@ -151,9 +158,13 @@ class EmuThread(
     private val pendingCalls = ConcurrentLinkedQueue<Pair<String, List<Any?>>>()
 
     override fun run() {
+        // Above the UI and companion work: on a device with two fast cores this keeps the frame loop (and the speaker it
+        // feeds) from being pushed onto a slow core or behind other threads. Same level Android gives display work.
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY) }
         try {
             play()
         } finally {
+            snapshotWorker.shutdown() // a snapshot already queued still reaches the screen
             onStopped?.invoke()
         }
     }
@@ -171,15 +182,24 @@ class EmuThread(
         loadAutoState()
 
         var nextFrameAt = System.nanoTime()
+        var audioPaused = false
         while (running) {
             if (autoSaveRequested) writeAutoState()
             if (paused) {
+                if (!audioPaused) {
+                    audioPaused = true
+                    audioOut.pause() // what is queued waits for the game instead of playing on after it stopped
+                }
                 // Taps on the companion screen still get their data while the game is paused.
                 if (snapshotRequested) serviceCompanion(activePack)
                 RetroAchievements.paused()
                 Thread.sleep(16)
                 nextFrameAt = System.nanoTime()
                 continue
+            }
+            if (audioPaused) {
+                audioPaused = false
+                audioOut.resume()
             }
             servicePendingStateRequest()
 
@@ -307,9 +327,25 @@ class EmuThread(
         val interval = (60 / pack.tickHz).coerceAtLeast(1)
         if (due || framesSinceSnapshot >= interval) {
             framesSinceSnapshot = 0
-            val snapshot = CompanionSnapshot.build(pack, NativeCoreMemoryReader, NativeCore.frameCounter(), scriptActive, WideState(wideMode, wideAvailable), ambientOn, ambientAvailable, writePermission)
-            onSnapshot?.invoke(snapshot)
+            val pending = CompanionSnapshot.gather(pack, NativeCoreMemoryReader, NativeCore.frameCounter(), scriptActive, WideState(wideMode, wideAvailable), ambientOn, ambientAvailable, writePermission, unsupportedReason)
+            deliverSnapshot(pending)
         }
+    }
+
+    // Snapshots are finished (the script's JSON parsed) on one worker thread, newest first: a snapshot is the whole
+    // screen's state, so one still waiting is replaced by a newer one rather than parsed for nothing.
+    private val latestSnapshot = AtomicReference<CompanionSnapshot.Pending?>(null)
+    private val snapshotWorker = Executors.newSingleThreadExecutor { task -> Thread(task, "gbaduo-snapshot").apply { isDaemon = true } }
+
+    private fun deliverSnapshot(pending: CompanionSnapshot.Pending) {
+        if (latestSnapshot.getAndSet(pending) != null) return // the worker's queued task will take this one
+        runCatching {
+            snapshotWorker.execute {
+                val next = latestSnapshot.getAndSet(null) ?: return@execute
+                val snapshot = runCatching { next.finish() }.getOrElse { e -> Log.w(TAG, "snapshot: $e"); return@execute }
+                onSnapshot?.invoke(snapshot)
+            }
+        }.onFailure { latestSnapshot.set(null) } // shut down: the game is ending
     }
 
     /** Thread-safe: the next frame builds a fresh snapshot for the companion screen (a built-in value changed). */
@@ -347,17 +383,38 @@ class EmuThread(
         if (pack === scriptLoadedForPack) return
         scriptLoadedForPack = pack
         scriptActive = false
+        unsupportedReason = null
         LuaScript.unload()
+
+        // Before either script loads (game.lua comes after this): which of the pack's builds this ROM is.
+        val variant = pack?.let { selectVariant(it) }
+        NativeCore.setGameVariant(variant?.id)
+        if (pack != null && pack.variants.isNotEmpty()) Log.i(TAG, "pack '${pack.id}' variant: ${variant?.id ?: "none fits"}")
 
         val scriptFile = pack?.scriptFile ?: return
         val packDir = activePackDir ?: return
         val source = runCatching { File(packDir, scriptFile).readText() }.getOrNull() ?: return
         scriptActive = LuaScript.load(source, packDir.absolutePath)
         if (scriptActive) {
+            val unsupported = LuaScript.probe()
+            if (unsupported != null) {
+                // Wrong region, revision or a patched ROM the pack can't read: show why, not garbage.
+                Log.i(TAG, "pack '${pack.id}' does not support this ROM: $unsupported")
+                unsupportedReason = unsupported
+                scriptActive = false
+                LuaScript.unload()
+                return
+            }
             // A fresh Lua state has no `ui` yet.
             uiStateChanged = false
             LuaScript.setUi(uiState)
         }
+    }
+
+    private fun selectVariant(pack: PackManifest): PackVariant? {
+        if (pack.variants.isEmpty()) return null
+        val code = NativeCore.gameCode()
+        return pack.variantFor(code, RomVersion.of(code, NativeCore::rawRead8), NativeCore.crc32())
     }
 
     /** Loads/unloads the pack's game.lua (if any) once per pack change, on this thread. */
@@ -371,6 +428,9 @@ class EmuThread(
         lookCheckedAt = Long.MIN_VALUE / 2
         NativeCore.unloadGameScript()
 
+        // main.lua's probe() decides for the whole pack: no wide view or game hooks on a ROM it turned down.
+        syncScriptForPack(pack)
+        if (unsupportedReason != null) return
         val file = pack?.gameScriptFile ?: return
         val packDir = activePackDir ?: return
         val source = runCatching { File(packDir, file).readText() }.getOrNull() ?: return
@@ -391,8 +451,7 @@ class EmuThread(
      */
     private fun applyWide() {
         syncGameScriptForPack(activePack)
-        val (surfaceW, surfaceH) = gameView.surfaceSize
-        val target = WideView.wantedSize(wideMode, gameWideHook, surfaceW, surfaceH, gameView.integerScaling)
+        val target = wideTarget()
         if (target == WideView.OFF) {
             wideFallback.reset()
         } else {
@@ -414,6 +473,31 @@ class EmuThread(
         gameView.setVideoSize(NativeCore.videoWidth(), NativeCore.videoHeight())
         val wide = NativeCore.videoWidth() > WideView.FRAME_WIDTH || NativeCore.videoHeight() > WideView.FRAME_HEIGHT
         gameView.setAspectOverride(if (wide) AspectRatio.ORIGINAL else null)
+    }
+
+    // [wideTarget]'s inputs last time; the size is worked out again only when one of them changes.
+    private var wideKeyMode: WideMode? = null
+    private var wideKeyHook = false
+    private var wideKeyW = -1
+    private var wideKeyH = -1
+    private var wideKeyInteger = false
+    private var wideKeyTarget = WideView.OFF
+
+    /** [WideView.wantedSize] for now, without a new object every frame (its inputs change only with a setting). */
+    private fun wideTarget(): WideSize {
+        val mode = wideMode
+        val w = gameView.surfaceWidth
+        val h = gameView.surfaceHeight
+        val integer = gameView.integerScaling
+        if (mode != wideKeyMode || gameWideHook != wideKeyHook || w != wideKeyW || h != wideKeyH || integer != wideKeyInteger) {
+            wideKeyMode = mode
+            wideKeyHook = gameWideHook
+            wideKeyW = w
+            wideKeyH = h
+            wideKeyInteger = integer
+            wideKeyTarget = WideView.wantedSize(mode, gameWideHook, w, h, integer)
+        }
+        return wideKeyTarget
     }
 
     /** After each emulated frame: game.lua's `frame()`, which may change the game once the player has allowed it. */

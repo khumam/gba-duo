@@ -27,6 +27,15 @@ uint8_t gbaduo_bus_read8(uint32_t address);
 uint16_t gbaduo_bus_read16(uint32_t address);
 uint32_t gbaduo_bus_read32(uint32_t address);
 
+/**
+ * The loaded game's code as mGBA reports it, the same string pack manifests match on: "BPRE" on the GBA,
+ * "CGB-BXTJ" / "DMG-????" on the GB. Empty when no game is loaded. [out] holds at least 9 bytes.
+ */
+void gbaduo_bus_game_code(char out[9]);
+
+/** CRC32 of the whole loaded ROM (what manifests' `crc32` lists), 0 when no game is loaded. */
+uint32_t gbaduo_bus_crc32(void);
+
 /** Raw, unchecked byte write. Only memwrite.c calls this. */
 void gbaduo_bus_write8(uint32_t address, uint8_t value);
 

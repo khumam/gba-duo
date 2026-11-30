@@ -67,6 +67,9 @@ object NativeCore {
     /** Fills [out] (interleaved stereo s16) with as many frames as available; returns frame count. */
     external fun audio(out: ShortArray): Int
 
+    /** Between frames: the rate [audio] delivers samples at (the speaker's rate, nudged by AudioOut's rate control). */
+    external fun setAudioRate(rate: Double)
+
     external fun saveState(path: String): Boolean
     external fun loadState(path: String): Boolean
     external fun gameCode(): String
@@ -87,6 +90,15 @@ object NativeCore {
      * check [lastScriptError] for why.
      */
     external fun loadScript(source: String, packDir: String): Boolean
+
+    /** The manifest variant id both scripts see as `game.variant` from their next load on; null = none. */
+    external fun setGameVariant(id: String?)
+
+    /**
+     * Runs the loaded script's optional `probe()` once (read-only): null when the pack supports the running ROM (or
+     * has no probe), else why not — probe()'s second return value, "" without one, or the error it raised.
+     */
+    external fun probeScript(): String?
 
     /** Calls the loaded script's `update(ui)`; returns its JSON-serialized table, or null on error. */
     external fun tickScript(): String?

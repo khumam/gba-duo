@@ -84,6 +84,30 @@ uint32_t gbaduo_bus_read32(uint32_t address) {
     return g_state.core ? (uint32_t) g_state.core->rawRead32(g_state.core, address, -1) : 0;
 }
 
+/* mGBA names a GBA game "AGB-BPRE"; the app (library, manifests, the docs' `game.code`) uses the bare "BPRE".
+ * GB / GBC codes keep their "DMG-" / "CGB-" prefix, as manifests write them. */
+static void game_code(char out[9]) {
+    memset(out, 0, 9);
+    if (!g_state.core) return;
+    g_state.core->getGameCode(g_state.core, out);
+    out[8] = '\0';
+    if (memcmp(out, "AGB-", 4) == 0) {
+        memmove(out, out + 4, 5);
+    }
+}
+
+void gbaduo_bus_game_code(char out[9]) {
+    game_code(out);
+}
+
+uint32_t gbaduo_bus_crc32(void) {
+    uint32_t crc = 0;
+    if (g_state.core) {
+        g_state.core->checksum(g_state.core, &crc, mCHECKSUM_CRC32);
+    }
+    return crc;
+}
+
 /* Unchecked: only memwrite.c calls this, after its region check. Runs on the emu
  * thread between frames (script.c's actions), so it never races mGBA. */
 void gbaduo_bus_write8(uint32_t address, uint8_t value) {
@@ -402,6 +426,23 @@ Java_com_khumam_gbaduo_emu_NativeCore_videoHeight(JNIEnv* env, jobject thiz) {
     return (jint) g_state.videoHeight;
 }
 
+/* Between frames: the rate the core's audio comes out at, in samples a second. AudioOut sets the speaker's own rate
+ * once, then nudges it by a fraction of a percent every frame to keep its buffer at a steady fill (the speaker's clock
+ * and the frame pacing never agree exactly), so the sound neither falls behind the picture nor runs dry. */
+JNIEXPORT void JNICALL
+Java_com_khumam_gbaduo_emu_NativeCore_setAudioRate(JNIEnv* env, jobject thiz, jdouble rate) {
+    if (!g_state.core || rate < 8000.0 || rate > 192000.0) {
+        return;
+    }
+    double clock = (double) g_state.core->frequency(g_state.core);
+    blip_set_rates(g_state.core->getAudioChannel(g_state.core, 0), clock, rate);
+    blip_set_rates(g_state.core->getAudioChannel(g_state.core, 1), clock, rate);
+}
+
+/* One frame's samples, interleaved; read on the emu thread only (no allocation per frame). */
+#define AUDIO_MAX_FRAMES 4096
+static short g_audioScratch[AUDIO_MAX_FRAMES * 2];
+
 JNIEXPORT jint JNICALL
 Java_com_khumam_gbaduo_emu_NativeCore_audio(JNIEnv* env, jobject thiz, jshortArray out) {
     if (!g_state.core) {
@@ -409,6 +450,9 @@ Java_com_khumam_gbaduo_emu_NativeCore_audio(JNIEnv* env, jobject thiz, jshortArr
     }
     jsize capacity = (*env)->GetArrayLength(env, out);
     int maxFrames = capacity / 2;
+    if (maxFrames > AUDIO_MAX_FRAMES) {
+        maxFrames = AUDIO_MAX_FRAMES;
+    }
 
     blip_t* left = g_state.core->getAudioChannel(g_state.core, 0);
     blip_t* right = g_state.core->getAudioChannel(g_state.core, 1);
@@ -420,15 +464,10 @@ Java_com_khumam_gbaduo_emu_NativeCore_audio(JNIEnv* env, jobject thiz, jshortArr
         return 0;
     }
 
-    short* buffer = malloc((size_t) available * 2 * sizeof(short));
-    if (!buffer) {
-        return 0;
-    }
-    blip_read_samples(left, buffer, available, 1);
-    blip_read_samples(right, buffer + 1, available, 1);
+    blip_read_samples(left, g_audioScratch, available, 1);
+    blip_read_samples(right, g_audioScratch + 1, available, 1);
 
-    (*env)->SetShortArrayRegion(env, out, 0, available * 2, buffer);
-    free(buffer);
+    (*env)->SetShortArrayRegion(env, out, 0, available * 2, g_audioScratch);
     return available;
 }
 
@@ -472,8 +511,7 @@ Java_com_khumam_gbaduo_emu_NativeCore_gameCode(JNIEnv* env, jobject thiz) {
         return (*env)->NewStringUTF(env, "");
     }
     char code[9];
-    memset(code, 0, sizeof(code));
-    g_state.core->getGameCode(g_state.core, code);
+    game_code(code);
     return (*env)->NewStringUTF(env, code);
 }
 

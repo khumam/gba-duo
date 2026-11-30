@@ -586,9 +586,9 @@ class LibraryActivity : Activity() {
             val entries = library.list()
             // Packs match by game code; a pack that also pins CRCs is checked when you open its menu.
             val packs = packStore.list()
-            val codes = packs.flatMap { it.gameCodes }.toSet()
+            val codes = packs.flatMap { it.allGameCodes }.toSet()
             val updatable = packUpdates.updatableIds(packs.associate { it.id to it.version }, BuildConfig.VERSION_NAME)
-            val updateCodes = packs.filter { it.id in updatable }.flatMap { it.gameCodes }.toSet()
+            val updateCodes = packs.filter { it.id in updatable }.flatMap { it.allGameCodes }.toSet()
             Triple(entries, codes, updateCodes)
         }) { result ->
             if (generation != refreshGeneration) return@background // a newer refresh superseded this one

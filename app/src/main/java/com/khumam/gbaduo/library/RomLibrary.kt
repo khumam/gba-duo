@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import com.khumam.gbaduo.storage.LegacyMigration
 import com.khumam.gbaduo.storage.SaveFolder
@@ -76,14 +77,21 @@ class RomLibrary(private val context: Context) {
         LibraryFolder(uri, name ?: uri.lastPathSegment ?: uri.toString())
     }
 
+    /**
+     * One children query per folder (name, type, size and time come back together), and a ROM is
+     * opened only when [index] has no header for its current size and time: a revisit reads no ROMs.
+     */
     fun list(): List<RomEntry> {
         val resolver = context.contentResolver
-        return folders
-            .mapNotNull { runCatching { DocumentFile.fromTreeUri(context, it) }.getOrNull() }
-            .flatMap { root -> runCatching { collectRomFiles(root) }.getOrDefault(emptyList()) }
-            .distinctBy { it.uri.toString() }
-            .mapNotNull { file -> readEntry(resolver, file) }
-            .sortedBy { it.title.lowercase() }
+        var complete = true
+        val files = folders.flatMap { tree ->
+            runCatching { collectRomFiles(resolver, tree) }.getOrElse { complete = false; emptyList() }
+        }.distinctBy { it.uri.toString() }
+        val entries = files.mapNotNull { file -> readEntry(resolver, file) }.sortedBy { it.title.lowercase() }
+        // An unreadable folder (SD card out) keeps its cache for when it's back.
+        if (complete) index.retainOnly(files.mapTo(HashSet()) { it.uri.toString() })
+        index.save()
+        return entries
     }
 
     /** Blocking (reads the whole ROM on a cache miss): call off the main thread. */
@@ -132,25 +140,47 @@ class RomLibrary(private val context: Context) {
         }
     }
 
-    private fun collectRomFiles(dir: DocumentFile, depth: Int = 0): List<DocumentFile> {
-        val children = dir.listFiles()
-        val files = children.filter { it.isFile && it.name?.let(RomArchive::isLibraryFileName) == true }
-        if (depth >= MAX_DEPTH) return files
-        // Hidden folders (.Trash, .thumbnails...) never hold the player's ROMs.
-        val subfolders = children.filter { it.isDirectory && it.name?.startsWith(".") == false }
-        return files + subfolders.flatMap { collectRomFiles(it, depth + 1) }
+    /** A library file as its folder's children query describes it. */
+    private class RomFile(val uri: Uri, val name: String, val size: Long, val lastModified: Long)
+
+    private fun collectRomFiles(resolver: ContentResolver, tree: Uri): List<RomFile> {
+        val out = ArrayList<RomFile>()
+        fun walk(docId: String, depth: Int) {
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
+            val subfolders = ArrayList<String>()
+            resolver.query(children, CHILD_COLUMNS, null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getString(0) ?: continue
+                    val name = c.getString(1) ?: continue
+                    if (c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        // Hidden folders (.Trash, .thumbnails...) never hold the player's ROMs.
+                        if (!name.startsWith(".")) subfolders += id
+                    } else if (RomArchive.isLibraryFileName(name)) {
+                        val size = if (c.isNull(3)) 0 else c.getLong(3)
+                        val modified = if (c.isNull(4)) 0 else c.getLong(4)
+                        out += RomFile(DocumentsContract.buildDocumentUriUsingTree(tree, id), name, size, modified)
+                    }
+                }
+            } ?: if (depth == 0) throw java.io.IOException("Could not list $tree") else return
+            if (depth < MAX_DEPTH) subfolders.forEach { walk(it, depth + 1) }
+        }
+        walk(DocumentsContract.getTreeDocumentId(tree), 0)
+        return out
     }
 
-    private fun readEntry(resolver: ContentResolver, file: DocumentFile): RomEntry? {
-        val uri = file.uri
-        val name = file.name ?: return null
-        // For a zip, the header (and the platform fallback) come from the ROM inside;
-        // a zip without a ROM isn't listed.
-        val rom = runCatching {
-            resolver.openInputStream(uri)?.use { RomArchive.readHeader(name, it) }
-        }.getOrNull() ?: return null
-        return RomEntry.fromHeader(rom.fileName, rom.bytes, uri)
-            .copy(fileName = name, size = file.length(), lastModified = file.lastModified())
+    private fun readEntry(resolver: ContentResolver, file: RomFile): RomEntry? {
+        val key = file.uri.toString()
+        val header = index.header(key, file.size, file.lastModified) ?: run {
+            // For a zip, the header (and the platform fallback) come from the ROM inside;
+            // a zip without a ROM isn't listed (and is opened again next time, in case it gains one).
+            val rom = runCatching {
+                resolver.openInputStream(file.uri)?.use { RomArchive.readHeader(file.name, it) }
+            }.getOrNull() ?: return null
+            val parsed = RomEntry.fromHeader(rom.fileName, rom.bytes)
+            RomIndex.Header(parsed.title, parsed.gameCode, parsed.platform)
+                .also { index.putHeader(key, file.size, file.lastModified, it) }
+        }
+        return RomEntry(file.uri, file.name, header.title, header.gameCode, header.platform, file.size, file.lastModified)
     }
 
     companion object {
@@ -166,5 +196,12 @@ class RomLibrary(private val context: Context) {
         private const val MAX_DEPTH = 8
         private const val KEY_FOLDERS = "folder_uris"
         private const val KEY_LEGACY_FOLDER = "folder_uri"
+        private val CHILD_COLUMNS = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+        )
     }
 }

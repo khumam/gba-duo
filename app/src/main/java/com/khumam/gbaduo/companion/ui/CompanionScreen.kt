@@ -11,6 +11,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
+import com.khumam.gbaduo.companion.PackScreen
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -87,7 +94,50 @@ import androidx.compose.ui.graphics.Shadow as TextShadow
  * (style, text, image, visibility, children) changes.
  */
 @Composable
-fun CompanionScreen(tree: CompanionTree, platform: CompanionPlatform, modifier: Modifier = Modifier, onTextFocus: (Boolean) -> Unit = {}) {
+fun CompanionScreen(
+    tree: CompanionTree,
+    platform: CompanionPlatform,
+    modifier: Modifier = Modifier,
+    onTextFocus: (Boolean) -> Unit = {},
+    screen: PackScreen? = null,
+) {
+    if (screen == null) {
+        CompanionCanvas(tree, platform, modifier.fillMaxSize(), onTextFocus)
+        return
+    }
+    // Fit to screen: on a screen of another size or shape the pack keeps its designed layout, scaled evenly and centered.
+    BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val placement = screen.place(maxWidth.value, maxHeight.value)
+        val band = if (placement != null) bandColor(tree) else 0
+        val canvas = if (placement == null) {
+            Modifier.fillMaxSize()
+        } else {
+            Modifier
+                .requiredSize(placement.width.dp, placement.height.dp)
+                .graphicsLayer {
+                    scaleX = placement.scale
+                    scaleY = placement.scale
+                }
+        }
+        // One call site for both cases, so the pack's state (scroll, text fields, zoom) survives a change of fit.
+        CompanionCanvas(tree, platform, Modifier.fillMaxSize().background(Color(band)).wrapContentSize().then(canvas), onTextFocus)
+    }
+}
+
+/** The colour of the bands beside a scaled pack: the first opaque-ish background from the root down its first children. */
+private fun bandColor(tree: CompanionTree): Int {
+    var node: CompanionNode? = tree.root
+    repeat(5) {
+        val n = node ?: return 0
+        val color = n.computed?.backgroundColor ?: 0
+        if ((color ushr 24) != 0) return color or (0xFF shl 24)
+        node = n.children.firstOrNull()
+    }
+    return 0
+}
+
+@Composable
+private fun CompanionCanvas(tree: CompanionTree, platform: CompanionPlatform, modifier: Modifier, onTextFocus: (Boolean) -> Unit) {
     val density = LocalDensity.current.density
     var size by remember { mutableStateOf(IntSize.Zero) }
     LaunchedEffect(size) {
@@ -99,7 +149,7 @@ fun CompanionScreen(tree: CompanionTree, platform: CompanionPlatform, modifier: 
     CompositionLocalProvider(LocalDropRegistry provides registry, LocalTextFocus provides onTextFocus) {
         // A tap nothing else took leaves the text field being typed in, and puts the keyboard away.
         val away = Modifier.pointerInput(Unit) { detectTapGestures { keyboard?.hide(); focus.clearFocus() } }
-        CssLayout(VIEWPORT, Insets(), modifier.fillMaxSize().onSizeChanged { size = it }.then(away)) {
+        CssLayout(VIEWPORT, Insets(), modifier.onSizeChanged { size = it }.then(away)) {
             CssNode(tree.root, tree, platform)
         }
     }

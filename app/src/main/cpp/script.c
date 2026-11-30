@@ -1233,7 +1233,86 @@ static void remove_global(lua_State* L, const char* name) {
     lua_setglobal(L, name);
 }
 
+/* [n] header bytes from [address] as printable ASCII, stopping at the first NUL, trailing spaces trimmed. */
+static void push_header_text(lua_State* L, uint32_t address, int n) {
+    char text[17];
+    int len = 0;
+    for (int i = 0; i < n && i < 16; i++) {
+        uint8_t c = gbaduo_bus_read8(address + (uint32_t) i);
+        if (c == 0) break;
+        text[len++] = (c >= 0x20 && c < 0x7F) ? (char) c : '?';
+    }
+    while (len > 0 && text[len - 1] == ' ') len--;
+    lua_pushlstring(L, text, (size_t) len);
+}
+
+/*
+ * `game`: which ROM is running, so one pack can serve several regions, revisions and patched copies (pick an
+ * address table by game.code / game.version, check game.crc32 in probe()). Read once, when the script loads:
+ *   code     "BPRE" (GBA) / "CGB-BXTJ" (GB), what manifests match on; "" with no game
+ *   title    the header's internal title ("POKEMON FIRE")
+ *   version  the header's software version byte (GBA 0xBC, GB 0x14C): 0 = 1.0, 1 = 1.1 / Rev 1, ...
+ *   crc32    the whole ROM's CRC32 (a patched ROM has its own)
+ *   platform "gba", "gbc" or "gb"; "" with no game
+ *   variant  id of the manifest's `match.variants` entry the app picked for this ROM; nil when none fits
+ */
+/* The manifest variant the app picked for the running ROM ("" = none); see gbaduo_script_set_variant. */
+static char g_variant[65];
+
+void gbaduo_script_set_variant(const char* id) {
+    size_t n = 0;
+    if (id) {
+        for (; id[n] && n < sizeof(g_variant) - 1; n++) {
+            char c = id[n];
+            bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
+            if (!ok) { n = 0; break; } /* the manifest parser only lets [a-z0-9-] through; anything else: none */
+        }
+        memcpy(g_variant, id, n);
+    }
+    g_variant[n] = '\0';
+}
+
+static void register_game(lua_State* L) {
+    char code[9];
+    gbaduo_bus_game_code(code);
+    int platform = gbaduo_bus_platform();
+
+    lua_createtable(L, 0, 5);
+    lua_pushstring(L, code);
+    lua_setfield(L, -2, "code");
+    if (platform == GBADUO_BUS_GBA) {
+        push_header_text(L, 0x080000A0u, 12);
+        lua_setfield(L, -2, "title");
+        lua_pushinteger(L, gbaduo_bus_read8(0x080000BCu));
+        lua_setfield(L, -2, "version");
+        lua_pushstring(L, "gba");
+    } else if (platform == GBADUO_BUS_GB) {
+        bool cgb = (gbaduo_bus_read8(0x0143u) & 0x80u) != 0;
+        push_header_text(L, 0x0134u, cgb ? 15 : 16);
+        lua_setfield(L, -2, "title");
+        lua_pushinteger(L, gbaduo_bus_read8(0x014Cu));
+        lua_setfield(L, -2, "version");
+        lua_pushstring(L, cgb ? "gbc" : "gb");
+    } else {
+        lua_pushliteral(L, "");
+        lua_setfield(L, -2, "title");
+        lua_pushinteger(L, 0);
+        lua_setfield(L, -2, "version");
+        lua_pushliteral(L, "");
+    }
+    lua_setfield(L, -2, "platform");
+    lua_pushinteger(L, (lua_Integer) gbaduo_bus_crc32());
+    lua_setfield(L, -2, "crc32");
+    if (g_variant[0]) {
+        lua_pushstring(L, g_variant);
+        lua_setfield(L, -2, "variant");
+    }
+    lua_setglobal(L, "game");
+}
+
 static void register_api(lua_State* L) {
+    register_game(L);
+
     static const luaL_Reg memFuncs[] = {
         {"u8", l_mem_u8}, {"s8", l_mem_s8},
         {"u16", l_mem_u16}, {"s16", l_mem_s16},
@@ -1388,6 +1467,35 @@ static bool load_active(const char* source, const char* packDir) {
 bool gbaduo_script_load(const char* source, const char* packDir) {
     activate(SCRIPT_COMPANION);
     return load_active(source, packDir);
+}
+
+int gbaduo_script_probe(char* reason, size_t size) {
+    activate(SCRIPT_COMPANION);
+    if (size > 0) reason[0] = '\0';
+    if (!g_script.L) return 1;
+    lua_State* L = g_script.L;
+    g_script.lastError[0] = '\0';
+    if (lua_getglobal(L, "probe") != LUA_TFUNCTION) {
+        lua_pop(L, 1);
+        return 1; /* no probe(): the pack claims every ROM its manifest matches */
+    }
+    /* Read-only, like update(): the write window stays shut. */
+    start_budget(INSTRUCTION_BUDGET_LOAD, TIME_BUDGET_LOAD_MS);
+    if (lua_pcall(L, 0, 2, 0) != LUA_OK) {
+        const char* err = lua_tostring(L, -1);
+        char message[512];
+        snprintf(message, sizeof(message), "probe(): %s", err ? err : "failed");
+        set_error(message);
+        lua_pop(L, 1);
+        return -1;
+    }
+    bool ok = lua_toboolean(L, -2);
+    if (!ok && size > 0 && lua_type(L, -1) == LUA_TSTRING) {
+        strncpy(reason, lua_tostring(L, -1), size - 1);
+        reason[size - 1] = '\0';
+    }
+    lua_pop(L, 2);
+    return ok ? 1 : 0;
 }
 
 bool gbaduo_game_load(const char* source, const char* packDir) {
@@ -2020,6 +2128,22 @@ Java_com_khumam_gbaduo_emu_NativeCore_loadScript(JNIEnv* env, jobject thiz, jstr
     if (sourceChars) (*env)->ReleaseStringUTFChars(env, source, sourceChars);
     if (packDirChars) (*env)->ReleaseStringUTFChars(env, packDir, packDirChars);
     return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_khumam_gbaduo_emu_NativeCore_setGameVariant(JNIEnv* env, jobject thiz, jstring id) {
+    const char* chars = id ? (*env)->GetStringUTFChars(env, id, NULL) : NULL;
+    gbaduo_script_set_variant(chars);
+    if (chars) (*env)->ReleaseStringUTFChars(env, id, chars);
+}
+
+/* null = the pack supports this ROM; else why not ("" when probe() gave no reason). */
+JNIEXPORT jstring JNICALL
+Java_com_khumam_gbaduo_emu_NativeCore_probeScript(JNIEnv* env, jobject thiz) {
+    char reason[256];
+    int result = gbaduo_script_probe(reason, sizeof(reason));
+    if (result == 1) return NULL;
+    return (*env)->NewStringUTF(env, result == 0 ? reason : gbaduo_script_last_error());
 }
 
 JNIEXPORT jstring JNICALL

@@ -10,6 +10,8 @@
     <string name="remove_folder_question">Remove “%s” from the library? Its files are not deleted.</string>
     <string name="remove">Remove</string>
     <string name="no_companion_pack">No companion pack</string>
+    <string name="companion_pack_unsupported">%1$s doesn\'t support this copy of the game (another region, revision or a patched ROM).</string>
+    <string name="companion_pack_unsupported_hint">Look in Packs for a version made for this ROM.</string>
     <string name="load_failed">Could not load %s</string>
     <string name="resume">Resume</string>
     <string name="save_state">Save state</string>

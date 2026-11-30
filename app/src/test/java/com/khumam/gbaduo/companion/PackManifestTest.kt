@@ -150,4 +150,108 @@ class PackManifestTest {
         val manifest = PackManifest.parse(validJson.replace(""""formatVersion": 1""", """"formatVersion": 3, "permissions": []"""))
         assertFalse(manifest.canWriteMemory)
     }
+
+    // ---- match.variants (formatVersion 5) ------------------------------------------------
+
+    private fun variantPack(variants: String, topLevel: String = "") = PackManifest.parse(
+        """
+        {
+          "id": "multi", "name": "Multi", "version": "1.0.0", "formatVersion": 5,
+          "match": { $topLevel "variants": $variants },
+          "layout": "layout.json"
+        }
+        """.trimIndent(),
+    )
+
+    private val threeBuilds = """
+        [
+          { "id": "us-hack", "gameCode": "AXYE", "crc32": ["0xCAFEBABE"] },
+          { "id": "us10", "gameCode": "AXYE", "version": 0 },
+          { "id": "us11", "gameCode": "AXYE", "version": [1, 2] },
+          { "id": "eu", "gameCode": ["AXYD", "AXYF"] }
+        ]
+    """.trimIndent()
+
+    @Test
+    fun variantsParseInOrder() {
+        val m = variantPack(threeBuilds)
+        assertEquals(listOf("us-hack", "us10", "us11", "eu"), m.variants.map { it.id })
+        assertEquals(PackVariant("us11", listOf("AXYE"), listOf(1, 2)), m.variants[2])
+        assertEquals(listOf("AXYD", "AXYF"), m.variants[3].gameCodes)
+        assertEquals(listOf(0xCAFEBABEL), m.variants[0].crc32s)
+        assertEquals(listOf("AXYE", "AXYD", "AXYF"), m.allGameCodes)
+    }
+
+    @Test
+    fun variantsMatchByCodeAndCrcNotVersion() {
+        val m = variantPack(threeBuilds)
+        assertTrue(m.matches("AXYE", 0x1234))
+        assertTrue(m.matches("AXYF", 0x1234))
+        assertFalse(m.matches("AXYJ", 0x1234))
+    }
+
+    @Test
+    fun variantForPicksTheFirstThatFits() {
+        val m = variantPack(threeBuilds)
+        assertEquals("us-hack", m.variantFor("AXYE", 0, 0xCAFEBABE)?.id) // listed first, wins over us10
+        assertEquals("us10", m.variantFor("AXYE", 0, 0x1234)?.id)
+        assertEquals("us11", m.variantFor("AXYE", 2, 0x1234)?.id)
+        assertNull(m.variantFor("AXYE", 3, 0x1234)) // a revision nobody mapped
+        assertEquals("eu", m.variantFor("AXYD", 7, 0x1234)?.id) // no version = any
+        assertNull(m.variantFor("AXYJ", 0, 0x1234))
+    }
+
+    @Test
+    fun topLevelGameCodeStillWorksBesideVariants() {
+        val m = variantPack("""[{ "id": "eu", "gameCode": "AXYD" }]""", topLevel = """"gameCode": ["AXYE"],""")
+        assertTrue(m.matches("AXYE", 1))
+        assertTrue(m.matches("AXYD", 1))
+        assertNull(m.variantFor("AXYE", 0, 1))
+        assertEquals(listOf("AXYE", "AXYD"), m.allGameCodes)
+    }
+
+    @Test
+    fun otherRegionSkipsCodesTheVariantsCover() {
+        val m = variantPack(threeBuilds)
+        assertFalse(m.matchesOtherRegion("AXYD"))
+        assertTrue(m.matchesOtherRegion("AXYJ"))
+        assertFalse(m.matchesOtherRegion("BXYJ"))
+    }
+
+    @Test
+    fun crcPinnedVariantsAreNeverOfferedToOtherRegions() {
+        val m = variantPack("""[{ "id": "hack", "gameCode": "AXYE", "crc32": ["0x1"] }]""")
+        assertFalse(m.matchesOtherRegion("AXYJ"))
+    }
+
+    @Test
+    fun manifestsWithoutVariantsBehaveAsBefore() {
+        val m = PackManifest.parse(validJson)
+        assertTrue(m.variants.isEmpty())
+        assertEquals(m.gameCodes, m.allGameCodes)
+        assertNull(m.variantFor("BPRE", 0, 0x1A2B3C4D))
+    }
+
+    @Test(expected = PackManifest.InvalidManifestException::class)
+    fun variantsNeedFormatVersion5() {
+        PackManifest.parse(validJson.replace(""""match": {""", """"match": { "variants": [{ "id": "a", "gameCode": "BPRE" }],"""))
+    }
+
+    @Test
+    fun badVariantsAreRefused() {
+        val bad = listOf(
+            """[{ "gameCode": "AXYE" }]""", // no id
+            """[{ "id": "US 1.0", "gameCode": "AXYE" }]""", // id not [a-z0-9-]
+            """[{ "id": "a", "gameCode": "AXYE" }, { "id": "a", "gameCode": "AXYD" }]""", // id twice
+            """[{ "id": "a" }]""", // no gameCode
+            """[{ "id": "a", "gameCode": "AXYE", "version": "one" }]""",
+            """[{ "id": "a", "gameCode": "AXYE", "version": 300 }]""",
+            """[{ "id": "a", "gameCode": "AXYE", "crc32": ["zz"] }]""",
+            """["AXYE"]""", // not an object
+        )
+        for (variants in bad) {
+            val refused = runCatching { variantPack(variants) }.exceptionOrNull()
+            assertTrue("should refuse $variants", refused is PackManifest.InvalidManifestException)
+        }
+    }
 }

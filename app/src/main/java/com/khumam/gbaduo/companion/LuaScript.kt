@@ -13,11 +13,20 @@ object LuaScript {
     /** Loads and runs [source]'s top level, then its `init()` if defined. */
     fun load(source: String, packDir: String): Boolean = NativeCore.loadScript(source, packDir)
 
+    /** Runs `probe()`: null when the pack supports this ROM (or has no probe), else why not ("" without a reason). */
+    fun probe(): String? = NativeCore.probeScript()
+
     /** Calls `update()`; returns the parsed table, or null (check [lastError]) on any failure. */
     fun tick(): Map<String, Any?>? {
-        val json = NativeCore.tickScript() ?: return null
-        return runCatching { JsonTree.parseObject(json) }.getOrNull()
+        val json = tickJson() ?: return null
+        return parse(json)
     }
+
+    /** Calls `update()` (emu thread); its result as JSON, unparsed, or null (check [lastError]) on failure. */
+    fun tickJson(): String? = NativeCore.tickScript()
+
+    /** [tickJson]'s result as a table, or null if it isn't one. Pure: safe on any thread. */
+    fun parse(json: String): Map<String, Any?>? = runCatching { JsonTree.parseObject(json) }.getOrNull()
 
     /** Hands the companion screen's UI state to the script, as the `ui` table `update(ui)` receives. */
     fun setUi(ui: Map<String, Any?>) {
