@@ -329,6 +329,31 @@ local area = gfx.layers{
 
 - Everything is read raw from emulated memory, or LZ77-compressed with `lz77 = true`
   (`gfx.decode`: the tiles; `gfx.tilemap`: tiles and map).
+- From app 1.0.5, `gfx.tilemap` also composes **several layers into one shrunk picture**: a whole game area as a map
+  (Battle Network keeps every BG's tilemap for the area in EWRAM, tiles in VRAM):
+
+  ```lua
+  local map = gfx.tilemap{
+    width = 1632, height = 896,   -- map pixels (multiples of 8, at most 4096), from cell x, y (default 0, 0)
+    scale = 4,                    -- 1 to 8: the picture is width/scale x height/scale, at most 512 x 512
+    palette = 0x05000000,         -- default for every layer, as are stride and the bottom layer's opaque
+    layers = {                    -- bottom first; the top-most layer with a pixel wins
+      { tiles = 0x06000000, map = 0x02011010, stride = 204 },
+      { tiles = 0x06000000, map = 0x0201C290, stride = 204 },
+      { tiles = 0x06004000, map = 0x02027510, stride = 204, x = 0, y = 0 },   -- x / y shift a layer's cells
+    },
+  }
+  ```
+
+  Each picture pixel averages up to 2 x 2 samples of its block (clear where most samples are clear). A map in RAM is
+  hashed into the key, so a changed map gives a new picture; tiles and palette given by address are not, so animated
+  VRAM tiles don't redraw it: draw it while the game shows that area, not over a menu that reuses the BGs.
+- From app 1.0.5, `tiles`, `palette` (and `map` for `gfx.tilemap`) can also be **Lua strings of the bytes**, for art a
+  game keeps in a format the app doesn't read: unpack it in Lua (Mystery Dungeon's AT4PX portraits and its AT-packed
+  480 x 320 world map, drawn as four 240 x 160 `gfx.tilemap` quarters), then draw it. A palette string is 32 bytes of
+  BGR555 a bank. A tile or map cell past the end of a string reads as 0; a `gfx.tilemap` bank past the end of its
+  palette string is black, a `gfx.sprite` bank past it is an error. The bytes are part of the cache key; `lz77`
+  needs addresses. Older apps raise an error, so call it in `pcall`.
 - Images are at most 256 x 256 px. Up to 96 are kept (fewer when they're large);
   one dropped from the cache is decoded again when asked for.
 - Colour 0 is transparent in sprites, as on the GBA.

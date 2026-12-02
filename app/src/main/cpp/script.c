@@ -500,12 +500,36 @@ static void push_image_key(lua_State* L, uint32_t key) {
     lua_pushstring(L, keyStr);
 }
 
+/*
+ * gfx.decode{ tiles, palette, width, height, bpp, lz77 } -> "gfx:..." key.
+ *
+ * [tiles] is an address of 4bpp tiles laid out row by row, or a Lua string holding those bytes (for art a pack
+ * decompresses itself, e.g. Mystery Dungeon's AT4PX). [palette] is an address of 16 BGR555 colours, or a 32-byte
+ * string of them. Strings take part in the cache key, so a different string is a different image.
+ */
 static int l_gfx_decode(lua_State* L) {
     luaL_checktype(L, 1, LUA_TTABLE);
     lua_getfield(L, 1, "tiles");
-    uint32_t tilesAddr = (uint32_t) luaL_checkinteger(L, -1);
+    const char* tilesStr = NULL;
+    size_t tilesLen = 0;
+    uint32_t tilesAddr = 0;
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        tilesStr = lua_tolstring(L, -1, &tilesLen);
+    } else {
+        tilesAddr = (uint32_t) luaL_checkinteger(L, -1);
+    }
     lua_getfield(L, 1, "palette");
-    uint32_t paletteAddr = (uint32_t) luaL_checkinteger(L, -1);
+    const char* paletteStr = NULL;
+    size_t paletteLen = 0;
+    uint32_t paletteAddr = 0;
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        paletteStr = lua_tolstring(L, -1, &paletteLen);
+        if (paletteLen < 32) {
+            return luaL_error(L, "gfx.decode: a palette string needs 32 bytes (16 BGR555 colours)");
+        }
+    } else {
+        paletteAddr = (uint32_t) luaL_checkinteger(L, -1);
+    }
     lua_getfield(L, 1, "width");
     int width = (int) luaL_checkinteger(L, -1);
     lua_getfield(L, 1, "height");
@@ -514,10 +538,13 @@ static int l_gfx_decode(lua_State* L) {
     int bpp = lua_isnil(L, -1) ? 4 : (int) luaL_checkinteger(L, -1);
     lua_getfield(L, 1, "lz77");
     bool useLz77 = lua_toboolean(L, -1);
-    lua_pop(L, 6);
+    lua_pop(L, 4); /* keep tiles and palette on the stack: the string pointers stay valid */
 
     if (bpp != 4) {
         return luaL_error(L, "gfx.decode: only bpp=4 is supported");
+    }
+    if (tilesStr && useLz77) {
+        return luaL_error(L, "gfx.decode: lz77 needs a tiles address, not a string");
     }
     if (width <= 0 || height <= 0 || width % 8 != 0 || height % 8 != 0) {
         return luaL_error(L, "gfx.decode: width/height must be positive multiples of 8");
@@ -532,6 +559,13 @@ static int l_gfx_decode(lua_State* L) {
         bool lz77;
     } descriptor = {tilesAddr, paletteAddr, width, height, bpp, useLz77};
     uint32_t key = fnv1a(&descriptor, sizeof(descriptor));
+    charge(L, tilesLen / 4);   /* hashing the string */
+    if (tilesStr) {
+        key = (key ^ fnv1a(tilesStr, tilesLen)) * 16777619u ^ 0x7115u;
+    }
+    if (paletteStr) {
+        key = (key ^ fnv1a(paletteStr, 32)) * 16777619u ^ 0x9a1eu;
+    }
 
     pthread_mutex_lock(&g_imageLock);
     bool cached = image_cache_find(key) != NULL;
@@ -544,7 +578,7 @@ static int l_gfx_decode(lua_State* L) {
     }
 
     bool core = gbaduo_bus_platform() != GBADUO_BUS_NONE;
-    if (!core) {
+    if (!core && !(tilesStr && paletteStr)) {
         return luaL_error(L, "gfx.decode: no ROM loaded");
     }
     charge(L, (size_t) width * height + (useLz77 ? lz77_claimed_size(tilesAddr) : 0));
@@ -555,7 +589,17 @@ static int l_gfx_decode(lua_State* L) {
 
     uint8_t* tileData;
     size_t decodedSize = 0;
-    if (useLz77) {
+    if (tilesStr) {
+        if (tilesLen < tileBytes) {
+            return luaL_error(L, "gfx.decode: tiles string is %d bytes, %d x %d needs %d", (int) tilesLen, width, height,
+                              (int) tileBytes);
+        }
+        tileData = malloc(tileBytes);
+        if (!tileData) {
+            return luaL_error(L, "gfx.decode: out of memory");
+        }
+        memcpy(tileData, tilesStr, tileBytes);
+    } else if (useLz77) {
         tileData = lz77_decompress(tilesAddr, &decodedSize);
         if (!tileData || decodedSize < tileBytes) {
             free(tileData);
@@ -573,7 +617,9 @@ static int l_gfx_decode(lua_State* L) {
 
     uint16_t palette[16];
     for (int i = 0; i < 16; i++) {
-        palette[i] = (uint16_t) gbaduo_bus_read16(paletteAddr + (uint32_t) i * 2);
+        palette[i] = paletteStr
+            ? (uint16_t) ((uint8_t) paletteStr[i * 2] | ((uint8_t) paletteStr[i * 2 + 1] << 8))
+            : (uint16_t) gbaduo_bus_read16(paletteAddr + (uint32_t) i * 2);
     }
 
     uint32_t* pixels = malloc((size_t) width * height * sizeof(uint32_t));
@@ -625,15 +671,299 @@ static int l_gfx_decode(lua_State* L) {
  * ([x], [y]). Colour 0 of every bank is transparent unless [opaque].
  * Everything is read from emulated memory (normally the ROM), raw, or with [lz77]
  * both [tiles] and [map] GBA LZ77-compressed (BIOS type 0x10), as many games store them.
+ * [tiles], [map] and [palette] may also be Lua strings of those bytes (art a pack unpacks itself, e.g. Mystery
+ * Dungeon's AT-compressed world map); a tile or cell past the end of a string reads as 0, and a bank past the end of
+ * a palette string (32 bytes a bank, 512 for all 16) is black. Strings take part in the cache key.
  */
+static const char* tilemap_bytes_arg(lua_State* L, size_t* len, uint32_t* addr) {
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        return lua_tolstring(L, -1, len);
+    }
+    *addr = (uint32_t) luaL_checkinteger(L, -1);
+    *len = 0;
+    return NULL;
+}
+
+/*
+ * gfx.tilemap{ layers = { {tiles, map, palette, stride, opaque, x, y}, ... }, x, y, width, height, scale, palette,
+ *              stride, opaque } -> "gfx:..." key.
+ *
+ * Several background layers composed into one picture, bottom first (the top-most layer with a pixel wins), and
+ * shrunk by [scale] (1-8, each picture pixel averages 2 x 2 samples of its scale x scale block): a whole area as a map,
+ * e.g. Battle Network's areas (u16 tile entries for up to three BGs in EWRAM, tiles in VRAM, the BG palette).
+ * [width] x [height] are map pixels (multiples of 8, up to 4096) from map cell ([x], [y]); the picture is
+ * width/scale x height/scale, at most 512 x 512. A layer's fields default to the call's (palette, stride; the
+ * bottom layer's opaque); a layer's own x / y shift its cells. Tiles, map and palette are addresses or byte strings.
+ * A map outside the ROM (RAM) is hashed into the key, so a changed map gives a new picture and an unchanged one
+ * costs a hash. Tiles and palette given by address are not: the picture keeps the tiles it was first drawn with
+ * (animated VRAM tiles don't redraw it), so draw it while the game shows that area (not over a menu).
+ */
+#define TILEMAP_LAYERS_MAX 4
+#define TILEMAP_LAYERS_MAX_SOURCE 4096
+#define TILEMAP_LAYERS_MAX_OUT 512
+#define TILEMAP_LAYERS_MAX_CELL 4096
+#define TILEMAP_LAYERS_MAX_MAP_BYTES (1024 * 1024)
+
+struct TmLayer {
+    const char* tilesStr; size_t tilesLen; uint32_t tilesAddr;
+    const char* mapStr; size_t mapLen; uint32_t mapAddr;
+    const char* palStr; size_t palLen; uint32_t palAddr;
+    int32_t stride, x, y, opaque;
+    uint8_t* tiles; size_t tileSize;   /* filled before drawing */
+    uint8_t* map; size_t mapSize;
+    uint16_t pal[16][16];
+};
+
+static uint32_t hash_bus(uint32_t hash, uint32_t addr, size_t len) {   /* bytes off the bus, FNV-1a */
+    for (size_t i = 0; i < len; i++) {
+        hash ^= gbaduo_bus_read8(addr + (uint32_t) i);
+        hash *= 0x01000193u;
+    }
+    return hash;
+}
+
+static uint32_t hash_bytes(uint32_t hash, const void* data, size_t len) {
+    const uint8_t* p = (const uint8_t*) data;
+    for (size_t i = 0; i < len; i++) {
+        hash ^= p[i];
+        hash *= 0x01000193u;
+    }
+    return hash;
+}
+
+static int tilemap_layers(lua_State* L) {
+    lua_settop(L, 1);
+    lua_getfield(L, 1, "width");
+    lua_Integer width = luaL_checkinteger(L, -1);
+    lua_getfield(L, 1, "height");
+    lua_Integer height = luaL_checkinteger(L, -1);
+    lua_getfield(L, 1, "scale");
+    lua_Integer scale = lua_isnil(L, -1) ? 1 : luaL_checkinteger(L, -1);
+    lua_getfield(L, 1, "x");
+    lua_Integer x0 = lua_isnil(L, -1) ? 0 : luaL_checkinteger(L, -1);
+    lua_getfield(L, 1, "y");
+    lua_Integer y0 = lua_isnil(L, -1) ? 0 : luaL_checkinteger(L, -1);
+    lua_getfield(L, 1, "stride");
+    lua_Integer stride0 = lua_isnil(L, -1) ? 32 : luaL_checkinteger(L, -1);
+    lua_getfield(L, 1, "opaque");
+    bool opaque0 = lua_toboolean(L, -1);
+    lua_pop(L, 7);
+    if (width <= 0 || height <= 0 || width % 8 != 0 || height % 8 != 0 ||
+        width > TILEMAP_LAYERS_MAX_SOURCE || height > TILEMAP_LAYERS_MAX_SOURCE) {
+        return luaL_error(L, "gfx.tilemap: width/height must be multiples of 8, at most %d", TILEMAP_LAYERS_MAX_SOURCE);
+    }
+    if (scale < 1 || scale > 8) {
+        return luaL_error(L, "gfx.tilemap: scale must be 1 to 8");
+    }
+    int w = (int) ((width + scale - 1) / scale), h = (int) ((height + scale - 1) / scale);
+    if (w > TILEMAP_LAYERS_MAX_OUT || h > TILEMAP_LAYERS_MAX_OUT) {
+        return luaL_error(L, "gfx.tilemap: the picture (width/scale x height/scale) must be at most %d", TILEMAP_LAYERS_MAX_OUT);
+    }
+    if (x0 < 0 || y0 < 0 || x0 > 4096 || y0 > 4096) {
+        return luaL_error(L, "gfx.tilemap: x/y outside the map");
+    }
+
+    struct TmLayer layers[TILEMAP_LAYERS_MAX];
+    memset(layers, 0, sizeof(layers));
+    lua_getfield(L, 1, "layers");                       /* stack: 1 args, 2 layers */
+    luaL_checktype(L, 2, LUA_TTABLE);
+    int count = (int) lua_rawlen(L, 2);
+    if (count < 1 || count > TILEMAP_LAYERS_MAX) {
+        return luaL_error(L, "gfx.tilemap: layers needs 1 to %d tables", TILEMAP_LAYERS_MAX);
+    }
+    /* strings stay valid while they are on the stack: keep every layer table there */
+    for (int i = 0; i < count; i++) {
+        lua_rawgeti(L, 2, i + 1);                        /* stack index 3 + i */
+        if (!lua_istable(L, -1)) {
+            return luaL_error(L, "gfx.tilemap: layer %d is not a table", i + 1);
+        }
+    }
+    for (int i = 0; i < count; i++) {
+        struct TmLayer* ly = &layers[i];
+        int t = 3 + i;
+        lua_getfield(L, t, "tiles");
+        if (lua_type(L, -1) == LUA_TSTRING) ly->tilesStr = lua_tolstring(L, -1, &ly->tilesLen);
+        else ly->tilesAddr = (uint32_t) luaL_checkinteger(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, t, "map");
+        if (lua_type(L, -1) == LUA_TSTRING) ly->mapStr = lua_tolstring(L, -1, &ly->mapLen);
+        else ly->mapAddr = (uint32_t) luaL_checkinteger(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, t, "palette");
+        if (lua_isnil(L, -1)) { lua_pop(L, 1); lua_getfield(L, 1, "palette"); }
+        if (lua_type(L, -1) == LUA_TSTRING) ly->palStr = lua_tolstring(L, -1, &ly->palLen);
+        else ly->palAddr = (uint32_t) luaL_checkinteger(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, t, "stride");
+        ly->stride = (int32_t) (lua_isnil(L, -1) ? stride0 : luaL_checkinteger(L, -1));
+        lua_pop(L, 1);
+        lua_getfield(L, t, "x");
+        ly->x = (int32_t) (lua_isnil(L, -1) ? 0 : luaL_checkinteger(L, -1));
+        lua_pop(L, 1);
+        lua_getfield(L, t, "y");
+        ly->y = (int32_t) (lua_isnil(L, -1) ? 0 : luaL_checkinteger(L, -1));
+        lua_pop(L, 1);
+        lua_getfield(L, t, "opaque");
+        ly->opaque = lua_isnil(L, -1) ? (i == 0 && opaque0) : lua_toboolean(L, -1);
+        lua_pop(L, 1);
+        if (ly->stride < 1 || ly->stride > TILEMAP_MAX_STRIDE) {
+            return luaL_error(L, "gfx.tilemap: layer %d stride must be 1 to %d", i + 1, TILEMAP_MAX_STRIDE);
+        }
+        if (ly->x < -TILEMAP_LAYERS_MAX_CELL || ly->x > TILEMAP_LAYERS_MAX_CELL ||
+            ly->y < -TILEMAP_LAYERS_MAX_CELL || ly->y > TILEMAP_LAYERS_MAX_CELL) {
+            return luaL_error(L, "gfx.tilemap: layer %d x/y must be within %d cells", i + 1, TILEMAP_LAYERS_MAX_CELL);
+        }
+        long rows = (long) y0 + ly->y + (long) (height / 8);
+        if (rows < 0) rows = 0;
+        if ((size_t) rows * (size_t) ly->stride * 2 > TILEMAP_LAYERS_MAX_MAP_BYTES) {
+            return luaL_error(L, "gfx.tilemap: layer %d map is larger than %d bytes", i + 1, TILEMAP_LAYERS_MAX_MAP_BYTES);
+        }
+    }
+    /* Strings hold their own pointers now (the layer tables stay on the stack); palettes are read below. */
+
+    int cellsH = (int) (height / 8);
+    struct {
+        int32_t x, y, width, height, scale, count;
+    } descriptor = {(int32_t) x0, (int32_t) y0, (int32_t) width, (int32_t) height, (int32_t) scale, count};
+    uint32_t key = fnv1a(&descriptor, sizeof(descriptor)) ^ 0x6a7e2u;
+    bool core = gbaduo_bus_platform() != GBADUO_BUS_NONE;
+    for (int i = 0; i < count; i++) {
+        struct TmLayer* ly = &layers[i];
+        int32_t meta[4] = {ly->stride, ly->x, ly->y, ly->opaque};
+        key = hash_bytes(key, meta, sizeof(meta));
+        long mapRowsL = (long) y0 + ly->y + cellsH;
+        size_t mapRows = mapRowsL > 0 ? (size_t) mapRowsL : 0;
+        size_t mapBytes = mapRows * (size_t) ly->stride * 2;
+        /* hashing is C work the instruction count can't see: pay for it first */
+        charge(L, (ly->tilesStr ? ly->tilesLen : 0) / 4 + (ly->mapStr ? ly->mapLen : mapBytes) / 4 +
+                  (ly->palStr ? ly->palLen : 0) / 4);
+        /* Tiles and palette by address (or their bytes when strings): animated tiles in VRAM don't redraw the map. */
+        if (ly->tilesStr) key = hash_bytes(key, ly->tilesStr, ly->tilesLen);
+        else key = hash_bytes(key, &ly->tilesAddr, 4);
+        if (ly->mapStr) key = hash_bytes(key, ly->mapStr, ly->mapLen);
+        else if (ly->mapAddr < 0x08000000u) { if (core) key = hash_bus(key, ly->mapAddr, mapBytes); }
+        else key = hash_bytes(key, &ly->mapAddr, 4);
+        if (ly->palStr) key = hash_bytes(key, ly->palStr, ly->palLen);
+        else key = hash_bytes(key, &ly->palAddr, 4);
+    }
+
+    pthread_mutex_lock(&g_imageLock);
+    bool cached = image_cache_find(key) != NULL;
+    pthread_mutex_unlock(&g_imageLock);
+    if (cached) {
+        push_image_key(L, key);
+        return 1;
+    }
+    bool allStrings = true;
+    for (int i = 0; i < count; i++) {
+        if (!layers[i].tilesStr || !layers[i].mapStr || !layers[i].palStr) allStrings = false;
+    }
+    if (!core && !allStrings) {
+        return luaL_error(L, "gfx.tilemap: no ROM loaded");
+    }
+    charge(L, (size_t) w * h * (size_t) count + (size_t) width * height / 16);
+
+    /* Copy every source once: the drawing below samples scale x scale pixels per picture pixel. */
+    bool oom = false;
+    for (int i = 0; i < count && !oom; i++) {
+        struct TmLayer* ly = &layers[i];
+        ly->tileSize = ly->tilesStr ? ly->tilesLen : 1024 * 32;
+        ly->tiles = malloc(ly->tileSize ? ly->tileSize : 1);
+        long needRows = (long) y0 + ly->y + cellsH;
+        size_t need = (needRows > 0 ? (size_t) needRows : 0) * (size_t) ly->stride * 2;
+        ly->mapSize = ly->mapStr && ly->mapLen > need ? ly->mapLen : need;
+        ly->map = calloc(ly->mapSize ? ly->mapSize : 1, 1);
+        if (!ly->tiles || !ly->map) { oom = true; break; }
+        if (ly->tilesStr) memcpy(ly->tiles, ly->tilesStr, ly->tilesLen);
+        else for (size_t k = 0; k < ly->tileSize; k++) ly->tiles[k] = gbaduo_bus_read8(ly->tilesAddr + (uint32_t) k);
+        if (ly->mapStr) memcpy(ly->map, ly->mapStr, ly->mapLen);
+        else for (size_t k = 0; k < need; k++) ly->map[k] = gbaduo_bus_read8(ly->mapAddr + (uint32_t) k);
+        for (int bank = 0; bank < 16; bank++) {
+            for (int c = 0; c < 16; c++) {
+                size_t at = (size_t) (bank * 32 + c * 2);
+                if (ly->palStr) {
+                    ly->pal[bank][c] = at + 1 < ly->palLen
+                        ? (uint16_t) ((uint8_t) ly->palStr[at] | ((uint8_t) ly->palStr[at + 1] << 8)) : 0;
+                } else {
+                    ly->pal[bank][c] = gbaduo_bus_read16(ly->palAddr + (uint32_t) at);
+                }
+            }
+        }
+    }
+    uint32_t* pixels = oom ? NULL : malloc((size_t) w * h * sizeof(uint32_t));
+    if (!pixels) {
+        for (int i = 0; i < count; i++) { free(layers[i].tiles); free(layers[i].map); }
+        return luaL_error(L, "gfx.tilemap: out of memory");
+    }
+
+    /* Each picture pixel averages up to 2 x 2 samples spread over its scale x scale block: smooth enough for a map,
+       and a 1632 x 896 area costs ~0.4M samples instead of 1.5M per layer. */
+    int sc = (int) scale;
+    int per = sc < 2 ? sc : 2;
+    for (int oy = 0; oy < h; oy++) {
+        if ((oy & 15) == 0 && past_deadline()) {   /* the up-front charge is an estimate: the clock is the real limit */
+            for (int i = 0; i < count; i++) { free(layers[i].tiles); free(layers[i].map); }
+            free(pixels);
+            return luaL_error(L, "script exceeded its per-tick time limit");
+        }
+        for (int ox = 0; ox < w; ox++) {
+            uint32_t r = 0, g = 0, b = 0, n = 0, samples = 0;
+            for (int sy = 0; sy < per; sy++) {
+                int py = oy * sc + (sy * 2 + 1) * sc / (per * 2);
+                if (py >= height) break;
+                for (int sx = 0; sx < per; sx++) {
+                    int px = ox * sc + (sx * 2 + 1) * sc / (per * 2);
+                    if (px >= width) break;
+                    samples++;
+                    for (int i = count - 1; i >= 0; i--) {   /* top layer first */
+                        const struct TmLayer* ly = &layers[i];
+                        int cx = (int) x0 + ly->x + px / 8, cy = (int) y0 + ly->y + py / 8;
+                        if (cx < 0 || cy < 0 || cx >= ly->stride) continue;
+                        size_t cell = ((size_t) cy * (size_t) ly->stride + (size_t) cx) * 2;
+                        if (cell + 1 >= ly->mapSize) continue;
+                        uint16_t e = (uint16_t) (ly->map[cell] | ly->map[cell + 1] << 8);
+                        int tx = (e >> 10) & 1 ? 7 - (px & 7) : (px & 7);
+                        int ty = (e >> 11) & 1 ? 7 - (py & 7) : (py & 7);
+                        size_t at = (size_t) (e & 0x3FF) * 32 + (size_t) ty * 4 + (size_t) (tx >> 1);
+                        int index = at < ly->tileSize ? (ly->tiles[at] >> ((tx & 1) * 4)) & 0xF : 0;
+                        if (index == 0 && !ly->opaque) continue;
+                        uint16_t c = ly->pal[(e >> 12) & 0xF][index];
+                        r += (c & 0x1F); g += (c >> 5) & 0x1F; b += (c >> 10) & 0x1F; n++;
+                        break;
+                    }
+                }
+            }
+            uint32_t out = 0;
+            if (n * 2 >= samples && n > 0) {   /* mostly drawn: the average colour; else clear */
+                uint32_t rr = (r << 3) / n, gg = (g << 3) / n, bb = (b << 3) / n;   /* as gba_argb: 5 bits << 3 */
+                out = 0xFF000000u | rr << 16 | gg << 8 | bb;
+            }
+            pixels[(size_t) oy * w + ox] = out;
+        }
+    }
+    for (int i = 0; i < count; i++) { free(layers[i].tiles); free(layers[i].map); }
+    pthread_mutex_lock(&g_imageLock);
+    image_cache_store(key, w, h, pixels);
+    pthread_mutex_unlock(&g_imageLock);
+    push_image_key(L, key);
+    return 1;
+}
+
 static int l_gfx_tilemap(lua_State* L) {
     luaL_checktype(L, 1, LUA_TTABLE);
+    if (lua_getfield(L, 1, "layers") == LUA_TTABLE) {
+        lua_pop(L, 1);
+        return tilemap_layers(L);
+    }
+    lua_pop(L, 1);
+    size_t tilesLen = 0, paletteLen = 0, mapLen = 0;
+    uint32_t tilesAddr = 0, paletteAddr = 0, mapAddr = 0;
     lua_getfield(L, 1, "tiles");
-    uint32_t tilesAddr = (uint32_t) luaL_checkinteger(L, -1);
+    const char* tilesStr = tilemap_bytes_arg(L, &tilesLen, &tilesAddr);
     lua_getfield(L, 1, "palette");
-    uint32_t paletteAddr = (uint32_t) luaL_checkinteger(L, -1);
+    const char* paletteStr = tilemap_bytes_arg(L, &paletteLen, &paletteAddr);
     lua_getfield(L, 1, "map");
-    uint32_t mapAddr = (uint32_t) luaL_checkinteger(L, -1);
+    const char* mapStr = tilemap_bytes_arg(L, &mapLen, &mapAddr);
     lua_getfield(L, 1, "stride");
     lua_Integer stride = lua_isnil(L, -1) ? 32 : luaL_checkinteger(L, -1);
     lua_getfield(L, 1, "x");
@@ -648,8 +978,11 @@ static int l_gfx_tilemap(lua_State* L) {
     bool opaque = lua_toboolean(L, -1);
     lua_getfield(L, 1, "lz77");
     bool useLz77 = lua_toboolean(L, -1);
-    lua_pop(L, 10);
+    lua_pop(L, 7); /* keep tiles, palette and map on the stack: the string pointers stay valid */
 
+    if (useLz77 && (tilesStr || mapStr)) {
+        return luaL_error(L, "gfx.tilemap: lz77 needs tiles and map addresses, not strings");
+    }
     if (width <= 0 || height <= 0 || width % 8 != 0 || height % 8 != 0) {
         return luaL_error(L, "gfx.tilemap: width/height must be positive multiples of 8");
     }
@@ -671,6 +1004,16 @@ static int l_gfx_tilemap(lua_State* L) {
                     (int32_t) width, (int32_t) height, opaque ? 1 : 0, useLz77 ? 1 : 0};
     /* Distinct from gfx.decode keys: different descriptor size and a salt. */
     uint32_t key = fnv1a(&descriptor, sizeof(descriptor)) ^ 0x7417u;
+    charge(L, (tilesLen + paletteLen + mapLen) / 4);   /* hashing the strings */
+    if (tilesStr) {
+        key = (key ^ fnv1a(tilesStr, tilesLen)) * 16777619u ^ 0x7115u;
+    }
+    if (paletteStr) {
+        key = (key ^ fnv1a(paletteStr, paletteLen)) * 16777619u ^ 0x9a1eu;
+    }
+    if (mapStr) {
+        key = (key ^ fnv1a(mapStr, mapLen)) * 16777619u ^ 0x3a9du;
+    }
 
     pthread_mutex_lock(&g_imageLock);
     bool cached = image_cache_find(key) != NULL;
@@ -679,7 +1022,7 @@ static int l_gfx_tilemap(lua_State* L) {
         push_image_key(L, key);
         return 1;
     }
-    if (gbaduo_bus_platform() == GBADUO_BUS_NONE) {
+    if (gbaduo_bus_platform() == GBADUO_BUS_NONE && !(tilesStr && paletteStr && mapStr)) {
         return luaL_error(L, "gfx.tilemap: no ROM loaded");
     }
     charge(L, (size_t) width * height + (useLz77 ? lz77_claimed_size(tilesAddr) + lz77_claimed_size(mapAddr) : 0));
@@ -702,11 +1045,34 @@ static int l_gfx_tilemap(lua_State* L) {
             return luaL_error(L, "gfx.tilemap: x/y outside the map");
         }
     }
+    /* Strings: copied so the drawing below reads them like unpacked data; cells past the end read as 0. */
+    if (tilesStr) {
+        tileSize = tilesLen;
+        tileData = malloc(tilesLen ? tilesLen : 1);
+        if (tileData) memcpy(tileData, tilesStr, tilesLen);
+    }
+    if (mapStr) {
+        size_t need = (size_t) ((y0 + height / 8) * stride) * 2;
+        mapSize = mapLen > need ? mapLen : need;
+        mapData = calloc(mapSize, 1);
+        if (mapData) memcpy(mapData, mapStr, mapLen);
+    }
+    if ((tilesStr && !tileData) || (mapStr && !mapData)) {
+        free(tileData);
+        free(mapData);
+        return luaL_error(L, "gfx.tilemap: out of memory");
+    }
 
     uint16_t palettes[16][16];
     for (int bank = 0; bank < 16; bank++) {
         for (int i = 0; i < 16; i++) {
-            palettes[bank][i] = gbaduo_bus_read16(paletteAddr + (uint32_t) (bank * 32 + i * 2));
+            size_t at = (size_t) (bank * 32 + i * 2);
+            if (paletteStr) {
+                palettes[bank][i] = at + 1 < paletteLen
+                    ? (uint16_t) ((uint8_t) paletteStr[at] | ((uint8_t) paletteStr[at + 1] << 8)) : 0;
+            } else {
+                palettes[bank][i] = gbaduo_bus_read16(paletteAddr + (uint32_t) at);
+            }
         }
     }
 
@@ -829,18 +1195,34 @@ static int l_gfx_layers(lua_State* L) {
  * in the picture, whose 8x8 tiles start at tile number [tile] counted from [tiles] and
  * run row by row, coloured with palette bank [bank] (32 bytes each from [palette]).
  * As on the GBA, an earlier part is drawn over a later one. Colour 0 is transparent.
+ * [tiles] and [palette] may also be Lua strings of those bytes (art a pack unpacks or gathers itself); a tile past
+ * the end of a tiles string reads as colour 0, a bank past the end of a palette string is an error.
  */
 static int l_gfx_sprite(lua_State* L) {
     luaL_checktype(L, 1, LUA_TTABLE);
     lua_getfield(L, 1, "tiles");
-    uint32_t tilesAddr = (uint32_t) luaL_checkinteger(L, -1);
+    const char* tilesStr = NULL;
+    size_t tilesLen = 0;
+    uint32_t tilesAddr = 0;
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        tilesStr = lua_tolstring(L, -1, &tilesLen);
+    } else {
+        tilesAddr = (uint32_t) luaL_checkinteger(L, -1);
+    }
     lua_getfield(L, 1, "palette");
-    uint32_t paletteAddr = (uint32_t) luaL_checkinteger(L, -1);
+    const char* paletteStr = NULL;
+    size_t paletteLen = 0;
+    uint32_t paletteAddr = 0;
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        paletteStr = lua_tolstring(L, -1, &paletteLen);
+    } else {
+        paletteAddr = (uint32_t) luaL_checkinteger(L, -1);
+    }
     lua_getfield(L, 1, "width");
     lua_Integer width = luaL_checkinteger(L, -1);
     lua_getfield(L, 1, "height");
     lua_Integer height = luaL_checkinteger(L, -1);
-    lua_pop(L, 4);
+    lua_pop(L, 2); /* keep tiles and palette on the stack: the string pointers stay valid */
     if (width <= 0 || height <= 0 || width > IMAGE_MAX_DIMENSION || height > IMAGE_MAX_DIMENSION) {
         return luaL_error(L, "gfx.sprite: width/height must be 1 to %d", IMAGE_MAX_DIMENSION);
     }
@@ -878,6 +1260,10 @@ static int l_gfx_sprite(lua_State* L) {
             p->x < -64 || p->x > IMAGE_MAX_DIMENSION || p->y < -64 || p->y > IMAGE_MAX_DIMENSION) {
             return luaL_error(L, "gfx.sprite: part %d is invalid (w/h 8-64, tile 0-65535, bank 0-15)", (int) i);
         }
+        if (paletteStr && (size_t) (p->bank + 1) * 32 > paletteLen) {
+            return luaL_error(L, "gfx.sprite: part %d uses bank %d, the palette string has %d bytes", (int) i, (int) p->bank,
+                              (int) paletteLen);
+        }
     }
     lua_pop(L, 1);
 
@@ -894,6 +1280,13 @@ static int l_gfx_sprite(lua_State* L) {
     descriptor.count = count;
     memcpy(descriptor.parts, parts, sizeof(struct Part) * (size_t) count);
     uint32_t key = fnv1a(&descriptor, sizeof(descriptor)) ^ 0x5b17u;
+    charge(L, (tilesLen + paletteLen) / 4);   /* hashing the strings */
+    if (tilesStr) {
+        key = (key ^ fnv1a(tilesStr, tilesLen)) * 16777619u ^ 0x7115u;
+    }
+    if (paletteStr) {
+        key = (key ^ fnv1a(paletteStr, paletteLen)) * 16777619u ^ 0x9a1eu;
+    }
 
     pthread_mutex_lock(&g_imageLock);
     bool cached = image_cache_find(key) != NULL;
@@ -902,7 +1295,7 @@ static int l_gfx_sprite(lua_State* L) {
         push_image_key(L, key);
         return 1;
     }
-    if (gbaduo_bus_platform() == GBADUO_BUS_NONE) {
+    if (gbaduo_bus_platform() == GBADUO_BUS_NONE && !(tilesStr && paletteStr)) {
         return luaL_error(L, "gfx.sprite: no ROM loaded");
     }
     size_t work = (size_t) width * height;
@@ -917,7 +1310,11 @@ static int l_gfx_sprite(lua_State* L) {
     for (int pi = 0; pi < count; pi++) {
         const struct Part* p = &parts[pi];
         uint16_t palette[16];
-        for (int i = 0; i < 16; i++) palette[i] = gbaduo_bus_read16(paletteAddr + (uint32_t) (p->bank * 32 + i * 2));
+        for (int i = 0; i < 16; i++) {
+            size_t at = (size_t) p->bank * 32 + (size_t) i * 2;
+            palette[i] = paletteStr ? (uint16_t) ((uint8_t) paletteStr[at] | ((uint8_t) paletteStr[at + 1] << 8))
+                                    : gbaduo_bus_read16(paletteAddr + (uint32_t) at);
+        }
         int tilesWide = p->w / 8;
         for (int py = 0; py < p->h; py++) {
             for (int px = 0; px < p->w; px++) {
@@ -927,7 +1324,9 @@ static int l_gfx_sprite(lua_State* L) {
                 uint32_t* out = &pixels[(size_t) dy * w + dx];
                 if (*out >> 24) continue; /* an earlier part is already here */
                 uint32_t tile = (uint32_t) p->tile + (uint32_t) ((py / 8) * tilesWide + px / 8);
-                uint8_t byte = gbaduo_bus_read8(tilesAddr + tile * 32 + (uint32_t) ((py % 8) * 4 + (px % 8) / 2));
+                size_t at = (size_t) tile * 32 + (size_t) ((py % 8) * 4 + (px % 8) / 2);
+                uint8_t byte = tilesStr ? (at < tilesLen ? (uint8_t) tilesStr[at] : 0)
+                                        : gbaduo_bus_read8(tilesAddr + (uint32_t) at);
                 int index = (px & 1) ? byte >> 4 : byte & 0xF;
                 if (index) *out = gba_argb(palette[index], false);
             }
