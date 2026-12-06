@@ -7,7 +7,7 @@ import com.khumam.gbaduo.R
 import com.khumam.gbaduo.controls.TouchControlsSettings
 import com.khumam.gbaduo.library.ui.Pixel
 
-/** Settings > Controller: the list that leads to Button mapping and Hotkeys. */
+/** Settings > Controller: physical buttons, hotkeys, and on-screen controls. */
 class ControllerActivity : PixelPage() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -25,7 +25,10 @@ class ControllerActivity : PixelPage() {
             renderTouch()
         }.second
         renderTouch()
-        note(getString(R.string.controls_touch_note), top = 6)
+        menuCard(R.drawable.ic_settings, Pixel.CORAL,
+            getString(R.string.controls_touch_layout), getString(R.string.controls_touch_layout_summary)) {
+            startActivity(Intent(this, TouchLayoutActivity::class.java))
+        }
         focusFirst(buttons)
     }
 

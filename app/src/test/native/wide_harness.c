@@ -1026,6 +1026,27 @@ static void chunk_cache_is_cleared_by_wide_forget(void) {
     CHECK(wide_pixel(&w, 0, 0) == wide_color(marker_color(23)));    /* a new game: read again */
 }
 
+static void seam_excludes_dialogue_but_requires_visible_gameplay(void) {
+    struct WideWorld w = fixture();
+    /* The world is black. An opaque 4bpp background covers the bottom half of the game frame. */
+    const uint32_t map = 0x06010000u;
+    uint32_t frame[WIDE_FRAME_W * WIDE_FRAME_H] = {0};
+    for (int y = 0; y < WIDE_FRAME_H; y++) {
+        for (int x = 0; x < WIDE_FRAME_W; x++) {
+            if (y >= 80) frame[y * WIDE_FRAME_W + x] = 0xFFFFFFu;
+        }
+        if (y % 8 != 0) continue;
+        for (int x = 0; x < 32; x++) poke16(map + (uint32_t) ((y / 8) * 32 + x) * 2, y >= 80 ? 1 : 0);
+    }
+    CHECK(wide_seam_match(&w, frame, WIDE_FRAME_W, 0, 0, true) < 0.55f);
+    w.seamMask = (struct WideOverlay) {.present = 1, .map = map, .tiles = TILES};
+    CHECK(wide_seam_match(&w, frame, WIDE_FRAME_W, 0, 0, false) == 1.0f);
+    CHECK(wide_seam_match(&w, frame, WIDE_FRAME_W, 0, 0, true) == 1.0f);
+
+    for (int i = 0; i < 32 * 32; i++) poke16(map + (uint32_t) i * 2, 1);
+    CHECK(wide_seam_match(&w, frame, WIDE_FRAME_W, 0, 0, true) == 0.0f);
+}
+
 int main(void) {
     color_matches_mgba();
     pixel_reads_bottom_then_top_then_backdrop();
@@ -1047,6 +1068,7 @@ int main(void) {
     paint_fills_all_four_sides();
     seam_match_counts_the_edge_rows();
     seam_match_tolerates_a_tint();
+    seam_excludes_dialogue_but_requires_visible_gameplay();
     coverage_is_the_share_of_margin_inside_the_map();
     clamp_frame_keeps_the_picture_inside_the_map();
     finite_grid_clamps_like_a_layered_world();

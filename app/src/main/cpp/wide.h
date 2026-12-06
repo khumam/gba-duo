@@ -57,11 +57,13 @@ struct WideLayer {
      * 32x32 u16 tile entries (256x256 px), reached through a table of u32 bus addresses, one per chunk (row-major, 0 =
      * no chunk). A tile entry is bits 0-9 tile, 10 h-flip, 11 v-flip; [tiles] is 8bpp data, 64 bytes a tile, and the
      * colour is palette[index] (no banks, index 0 clear). The layer's pixel is the world pixel plus (dx, dy). */
-    int tileMode;               /* 0: the metatile grid above; 1: chunks */
+    int tileMode;               /* 0: metatiles; 1: chunks; 2: direct 4bpp tile entries in the u16 grid */
     uint32_t chunks;            /* bus address of the u32 chunk pointers */
     int chunkW, chunkH;         /* chunks across and down: 1..64 */
     int chunkCodec;             /* 0: a chunk is 2048 raw bytes at its pointer; 1: Webfoot's packed chunk (u32 kind, u32 size, data), decoded once and kept */
-    int dx, dy;                 /* layer pixel = world pixel + (dx, dy) */
+    int dx, dy;                 /* chunk/direct layer pixel = world pixel + (dx, dy) */
+    int alphaA, alphaB;         /* direct layer: alpha coefficients, alphaA = -1 when opaque */
+    int blendTarget;            /* direct layer: can be the second input to alpha blending */
     int trimBounds;             /* 1 (on the bottom layer): the map is the bounding box of this layer's non-empty tiles (tile 0 is empty), not its chunk grid. A room smaller than the picture then stays centred with black around it */
 };
 
@@ -105,6 +107,7 @@ struct WideWorld {
     int32_t bx0, by0, bx1, by1;
     int layerCount;             /* 0: the single grid above; 1..3: [layers] instead, bottom first (the rest above is ignored) */
     struct WideLayer layers[WIDE_MAX_LAYERS]; /* the top layer wins where its pixel is not colour 0; outside the grids it is black */
+    struct WideOverlay seamMask; /* screen overlay excluded only from the seam check */
     struct WideOverlay overlay; /* painted over the margins' ground, under the markers */
     int markerCount;            /* 0..WIDE_MAX_MARKERS */
     struct WideMarker markers[WIDE_MAX_MARKERS]; /* painted by wide_paint over the margins, never over the frame */

@@ -46,8 +46,19 @@ abstract class PixelPage : Activity() {
 
     private var firstFocus: View? = null
 
-    /** Builds the page frame and returns; add the page's pieces to [content]. */
-    protected fun page(title: String, hints: List<Pair<String, String>> = DEFAULT_HINTS) {
+    /** Builds the page frame, leaving [content] ready for the page's views. Returns the Back button. */
+    protected fun page(title: String, hints: List<Pair<String, String>> = DEFAULT_HINTS, scrollable: Boolean = true): PixelButton =
+        buildPage(title, hints, scrollable, emptyList())
+
+    protected fun editorPage(title: String, headerActions: List<View>): PixelButton =
+        buildPage(title, hints = null, scrollable = false, headerActions = headerActions)
+
+    private fun buildPage(
+        title: String,
+        hints: List<Pair<String, String>>?,
+        scrollable: Boolean,
+        headerActions: List<View>,
+    ): PixelButton {
         window.setBackgroundDrawable(NightGridDrawable(this))
         window.statusBarColor = Pixel.INK
         window.navigationBarColor = SHADE
@@ -61,19 +72,28 @@ abstract class PixelPage : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(28), dp(14), dp(28), dp(6))
         }
-        header.addView(button(getString(R.string.back), Pixel.LAVENDER) { finish() }.apply {
-            minHeight = dp(44)
-            textSize = 13f
-        })
+        val backButton = compactButton(getString(R.string.back), Pixel.LAVENDER) { finish() }
+        header.addView(backButton)
         header.addView(OutlineText(this).apply {
             text = title.uppercase()
+            contentDescription = title
+            isAccessibilityHeading = true
             setTextSizeSp(26f)
             fillColor = Pixel.YELLOW
             strokeColor = SHADE
             shadowColor = SHADE
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { marginStart = dp(20) }
+            val titleLayout = if (headerActions.isEmpty()) {
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            } else {
+                minTextSizePx = Pixel.dp(context, 18f)
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            layoutParams = titleLayout.apply { marginStart = dp(20) }
         })
+        for (action in headerActions) {
+            header.addView(action, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { marginStart = dp(12) })
+        }
         root.addView(header)
 
         content = LinearLayout(this).apply {
@@ -82,14 +102,16 @@ abstract class PixelPage : Activity() {
             clipChildren = false
             clipToPadding = false
         }
-        root.addView(ScrollView(this).apply {
+        val body = if (scrollable) ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
             addView(content)
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        } else content
+        root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        root.addView(hintsBar(hints))
+        if (hints != null) root.addView(hintsBar(hints))
         setContentView(root)
+        return backButton
     }
 
     private fun hintsBar(hints: List<Pair<String, String>>): View {
@@ -218,6 +240,12 @@ abstract class PixelPage : Activity() {
             box.focusedBorder = Pixel.PINK
             isFocusable = true
             setOnClickListener { onClick() }
+        }
+
+    protected fun compactButton(label: String, fill: Int, onClick: () -> Unit): PixelButton =
+        button(label, fill, onClick).apply {
+            minHeight = dp(44)
+            textSize = 13f
         }
 
     /** A Silkscreen label over a pixel input field (lavender face, ink outline). */

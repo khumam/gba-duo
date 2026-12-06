@@ -666,6 +666,24 @@ static uint32_t peek32(uint32_t a) {
            (uint32_t) fake_peek(a + 3) << 24;
 }
 
+static void wide_reads_offset_direct_tiles(void) {
+    fake_reset(GBADUO_BUS_GBA);
+    poke16(0x02000002, 0x2001); /* cell in column 1 uses palette bank 2 */
+    poke16(0x05000042, 0x03E0);
+    gbaduo_bus_write8(0x06000020, 1);
+    gload("function wide() if game.wideTileGrid then return { x = 0, y = 0, palette = 0x05000000,"
+          " layers = { { grid = 0x02000000, stride = 3, gridW = 2, gridH = 1,"
+          " tiles = 0x06000000, tileSize = 8, dx = 3 } } } end end");
+    struct WideWorld w;
+    CHECK(gbaduo_game_wide(320, 160, 40, 0, 1.0f, &w));
+    CHECK(wide_pixel(&w, 5, 0) == wide_color(0x03E0));
+    CHECK(wide_pixel(&w, 13, 0) == 0);
+    uint32_t row[16];
+    wide_render(&w, row, 16, 1, 1);
+    CHECK((row[5] & 0xFFFFFFu) == 0x00FF00u);
+    CHECK(row[13] == 0);
+}
+
 static void has_hooks_only_when_defined(void) {
     gload("x = 1\n");
     CHECK(!gbaduo_game_has("frame"));
@@ -1241,9 +1259,44 @@ static void tilemap_layers_and_scale(void) {
     free(r);
 }
 
+static void companion_confirmation_is_a_one_shot(void) {
+    fake_reset(GBADUO_BUS_GBA);
+    load("function update() return { ok = input.confirm() } end\n"
+         "actions = { confirm = function() local ok = input.confirm(); return { ok = ok } end,\n"
+         "  boom = function() input.confirm(); error('boom') end }");
+    char* result = gbaduo_script_tick();
+    CHECK(json_has(result, "\"ok\":false"));
+    free(result);
+    CHECK(!gbaduo_script_take_confirm());
+    result = action("confirm", 0);
+    CHECK(json_has(result, "\"ok\":false"));
+    free(result);
+    CHECK(!gbaduo_script_take_confirm());
+    result = action("boom", 1);
+    CHECK(result == NULL);
+    free(result);
+    CHECK(!gbaduo_script_take_confirm());
+    result = action("confirm", 1);
+    CHECK(json_has(result, "\"ok\":true"));
+    free(result);
+    result = action("confirm", 1);
+    CHECK(json_has(result, "\"ok\":false"));
+    free(result);
+    for (int i = 0; i < 4; i++) CHECK(gbaduo_script_take_confirm());
+    CHECK(!gbaduo_script_take_confirm());
+    free(action("confirm", 1));
+    gbaduo_script_cancel_confirm();
+    CHECK(!gbaduo_script_take_confirm());
+    free(action("confirm", 1));
+    gbaduo_script_unload();
+    CHECK(!gbaduo_script_take_confirm());
+    CHECK(fake_writes == 0);
+}
+
 int main(void) {
     refused_outside_an_action();
     refused_without_permission();
+    companion_confirmation_is_a_one_shot();
     ram_writes_succeed_and_read_back();
     rom_io_and_other_regions_refused();
     gb_ram_allowed();
@@ -1271,6 +1324,7 @@ int main(void) {
     unloading_one_leaves_the_other();
     game_load_failure_leaves_companion_alone();
     has_hooks_only_when_defined();
+    wide_reads_offset_direct_tiles();
     game_table_names_the_rom();
     probe_says_whether_the_rom_fits();
     wide_chunk_layers_are_read_and_checked();

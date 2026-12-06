@@ -9,6 +9,7 @@ import kotlin.math.hypot
 object TouchControlsSettings {
     private const val PREFS = "controls"
     private const val KEY = "touch_overlay"
+    private const val POSITIONS = "touch_positions"
 
     fun enabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, false)
@@ -16,7 +17,37 @@ object TouchControlsSettings {
     fun setEnabled(context: Context, on: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY, on).apply()
     }
+
+    fun positions(context: Context): Map<TouchButton, TouchPosition> =
+        decodePositions(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(POSITIONS, null))
+
+    fun savePositions(context: Context, positions: Map<TouchButton, TouchPosition>) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(POSITIONS, encodePositions(positions)).apply()
+    }
+
+    internal fun encodePositions(positions: Map<TouchButton, TouchPosition>): String =
+        positions.entries.joinToString(";") { (button, position) -> "${button.name}:${position.x}:${position.y}" }
+
+    internal fun decodePositions(encoded: String?): Map<TouchButton, TouchPosition> = buildMap {
+        for (entry in encoded.orEmpty().split(';')) {
+            val parts = entry.split(':')
+            if (parts.size != 3) continue
+            val button = TouchButton.entries.firstOrNull { it.name == parts[0] } ?: continue
+            val x = parts[1].toFloatOrNull() ?: continue
+            val y = parts[2].toFloatOrNull() ?: continue
+            if (x in 0f..1f && y in 0f..1f) put(button, TouchPosition(x, y))
+        }
+    }
 }
+
+enum class TouchButton(val bits: Int) {
+    DPAD(0), A(GbaKeys.A), B(GbaKeys.B), MENU(TouchLayout.MENU),
+    L(GbaKeys.L), R(GbaKeys.R), SELECT(GbaKeys.SELECT), START(GbaKeys.START),
+}
+
+/** A button centre as fractions of the game screen's width and height. */
+data class TouchPosition(val x: Float, val y: Float)
 
 /**
  * Where the on-screen GBA buttons sit on a landscape screen of [width] × [height] px, and
@@ -26,16 +57,26 @@ object TouchControlsSettings {
  * corners, Select and Start along the bottom middle, and a small menu button under L.
  * [density] is px per dp.
  */
-class TouchLayout(val width: Float, val height: Float, density: Float) {
+class TouchLayout(
+    val width: Float,
+    val height: Float,
+    density: Float,
+    private val positions: Map<TouchButton, TouchPosition> = emptyMap(),
+) {
 
     /** A round button. */
-    data class Round(val bits: Int, val label: String, val cx: Float, val cy: Float, val r: Float)
+    data class Round(val button: TouchButton, val label: String, val cx: Float, val cy: Float, val r: Float) {
+        val bits get() = button.bits
+    }
 
     /** A rounded-rectangle button (shoulders, Select/Start). */
-    data class Pill(val bits: Int, val label: String, val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    data class Pill(val button: TouchButton, val label: String, val left: Float, val top: Float, val right: Float, val bottom: Float) {
+        val bits get() = button.bits
         val cx get() = (left + right) / 2
         val cy get() = (top + bottom) / 2
     }
+
+    data class DragTarget(val button: TouchButton, val x: Float, val y: Float, val halfWidth: Float, val halfHeight: Float)
 
     val margin = 20f * density
     /** Face-button radius. */
@@ -43,27 +84,74 @@ class TouchLayout(val width: Float, val height: Float, density: Float) {
 
     /** D-pad: centre and half the cross's span. */
     val dpadR = r * 2.3f
-    val dpadX = margin + dpadR
-    val dpadY = height - margin - dpadR
+    private val dpadCentre = centre(TouchButton.DPAD, margin + dpadR, height - margin - dpadR, dpadR, dpadR)
+    val dpadX = dpadCentre.first
+    val dpadY = dpadCentre.second
 
-    val a = Round(GbaKeys.A, "A", width - margin - r, dpadY - r * 0.75f, r)
-    val b = Round(GbaKeys.B, "B", width - margin - r * 3.4f, dpadY + r * 0.75f, r)
-    val menu = Round(MENU, "≡", margin + r * 0.7f, margin + r * 1.5f + r * 0.6f + 12f * density, r * 0.6f)
+    private val faceY = height - margin - dpadR
+    val a = round(TouchButton.A, "A", width - margin - r, faceY - r * 0.75f, r)
+    val b = round(TouchButton.B, "B", width - margin - r * 3.4f, faceY + r * 0.75f, r)
+    val menu = round(TouchButton.MENU, "≡", margin + r * 0.7f, margin + r * 1.5f + r * 0.6f + 12f * density, r * 0.6f)
 
     private val shoulderW = r * 3.4f
     private val shoulderH = r * 1.5f
-    val l = Pill(GbaKeys.L, "L", margin, margin, margin + shoulderW, margin + shoulderH)
-    val rShoulder = Pill(GbaKeys.R, "R", width - margin - shoulderW, margin, width - margin, margin + shoulderH)
+    val l = pill(TouchButton.L, "L", margin, margin, margin + shoulderW, margin + shoulderH)
+    val rShoulder = pill(TouchButton.R, "R", width - margin - shoulderW, margin, width - margin, margin + shoulderH)
 
     private val smallW = r * 2.2f
     private val smallH = r * 0.85f
     private val smallGap = r * 0.4f
     private val smallBottom = height - margin * 0.6f
-    val select = Pill(GbaKeys.SELECT, "SELECT", width / 2 - smallGap / 2 - smallW, smallBottom - smallH, width / 2 - smallGap / 2, smallBottom)
-    val start = Pill(GbaKeys.START, "START", width / 2 + smallGap / 2, smallBottom - smallH, width / 2 + smallGap / 2 + smallW, smallBottom)
+    val select = pill(TouchButton.SELECT, "SELECT", width / 2 - smallGap / 2 - smallW, smallBottom - smallH, width / 2 - smallGap / 2, smallBottom)
+    val start = pill(TouchButton.START, "START", width / 2 + smallGap / 2, smallBottom - smallH, width / 2 + smallGap / 2 + smallW, smallBottom)
 
     val rounds = listOf(a, b, menu)
     val pills = listOf(l, rShoulder, select, start)
+
+    private fun round(button: TouchButton, label: String, x: Float, y: Float, radius: Float): Round {
+        val (cx, cy) = centre(button, x, y, radius, radius)
+        return Round(button, label, cx, cy, radius)
+    }
+
+    private fun pill(button: TouchButton, label: String, left: Float, top: Float, right: Float, bottom: Float): Pill {
+        val position = positions[button] ?: return Pill(button, label, left, top, right, bottom)
+        val halfWidth = (right - left) / 2
+        val halfHeight = (bottom - top) / 2
+        val cx = clampCentre(position.x * width, halfWidth, width)
+        val cy = clampCentre(position.y * height, halfHeight, height)
+        return Pill(button, label, cx - halfWidth, cy - halfHeight, cx + halfWidth, cy + halfHeight)
+    }
+
+    private fun centre(button: TouchButton, x: Float, y: Float, halfWidth: Float, halfHeight: Float): Pair<Float, Float> {
+        val position = positions[button] ?: return x to y
+        return clampCentre(position.x * width, halfWidth, width) to clampCentre(position.y * height, halfHeight, height)
+    }
+
+    /** Picks the visible button for dragging. The D-pad's neutral centre is draggable too. */
+    fun dragTargetAt(x: Float, y: Float): DragTarget? {
+        for (pill in pills.asReversed()) {
+            if (x in pill.left..pill.right && y in pill.top..pill.bottom) {
+                return DragTarget(pill.button, pill.cx, pill.cy, (pill.right - pill.left) / 2, (pill.bottom - pill.top) / 2)
+            }
+        }
+        for (round in rounds.asReversed()) {
+            if (hypot(x - round.cx, y - round.cy) <= round.r) {
+                return DragTarget(round.button, round.cx, round.cy, round.r, round.r)
+            }
+        }
+        if (hypot(x - dpadX, y - dpadY) <= dpadR) return DragTarget(TouchButton.DPAD, dpadX, dpadY, dpadR, dpadR)
+        return null
+    }
+
+    fun movedPosition(target: DragTarget, x: Float, y: Float): TouchPosition = TouchPosition(
+        clampCentre(x, target.halfWidth, width) / width,
+        clampCentre(y, target.halfHeight, height) / height,
+    )
+
+    private fun clampCentre(value: Float, halfSize: Float, span: Float): Float {
+        val inset = minOf(halfSize, span / 2)
+        return value.coerceIn(inset, span - inset)
+    }
 
     /** The bits a finger at ([x], [y]) presses, including [MENU]; 0 for empty space. */
     fun hit(x: Float, y: Float): Int {

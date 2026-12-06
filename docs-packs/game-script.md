@@ -104,6 +104,13 @@ the same, so the game's own shadows and fades don't hide the margins). They show
 and they come back after four good ones. So a wrong world looks like "no wide view", not like
 garbage. NPCs and the player are not part of the world, so they don't appear in the margins.
 
+### Direct 4bpp tile grids
+
+On builds where `game.wideTileGrid` is true, a layer can set `tileSize = 8` to read GBA text-background entries directly.
+Provide `grid` (u16 entries), `stride`, `gridW`, `gridH`, and `tiles`. Dimensions are in 8-pixel tiles. The usual flip bits and
+palette banks apply. Optional `dx` and `dy` shift the layer in pixels. Builds without this support should leave the hook
+undefined if the pack needs direct tiles.
+
 ### Chunked 8bpp tilemap layers (`chunks`)
 
 A game that draws its map with plain 8bpp tile entries instead of metatiles (Webfoot's Dragon Ball Z: The Legacy of Goku II) puts
@@ -141,6 +148,12 @@ frame's edge. Return `overlay` beside `layers` (or the single grid) and the marg
 
 Read the registers from `0x04000000` each frame (see `zelda-the-minish-cap-companion/game.lua`, `clouds()`), and return
 `nil` when the game is not blending that background (indoors).
+
+### Foreground UI during the seam check
+
+If a 4bpp dialogue or HUD background overlays the original frame, return a `seamMask` table with its
+`map`, `tiles`, `scrollX`, and `scrollY` (the same screenblock fields as `overlay`). The seam check
+skips its opaque pixels and still requires enough visible gameplay. The mask is used only for comparison.
 
 ### Turning Wide view on and off
 

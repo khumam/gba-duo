@@ -55,4 +55,43 @@ class TouchLayoutTest {
         mapper.touchKeys = 0
         assertEquals(0, mapper.keys())
     }
+
+    @Test fun movingTheDpadKeepsTheOtherButtonsInTheirDefaultPositions() {
+        val target = l.dragTargetAt(l.dpadX, l.dpadY)!!
+        assertEquals(TouchButton.DPAD, target.button)
+        val moved = l.movedPosition(target, l.width / 2, l.height / 2)
+        val custom = TouchLayout(l.width, l.height, 3f, mapOf(target.button to moved))
+
+        assertEquals(l.a, custom.a)
+        assertEquals(l.b, custom.b)
+        assertEquals(GbaKeys.UP, custom.hit(custom.dpadX, custom.dpadY - custom.dpadR / 2))
+        assertEquals(0, custom.hit(l.dpadX, l.dpadY - l.dpadR / 2))
+    }
+
+    @Test fun movedButtonsKeepTheirRelativePositionsAndHitAreas() {
+        val positions = mapOf(TouchButton.MENU to TouchPosition(0.5f, 0.25f), TouchButton.R to TouchPosition(0.75f, 0.5f))
+        val custom = TouchLayout(1280f, 720f, 2f, positions)
+
+        assertEquals(TouchLayout.MENU, custom.hit(640f, 180f))
+        assertEquals(GbaKeys.R, custom.hit(960f, 360f))
+        assertEquals(TouchButton.R, custom.dragTargetAt(960f, 360f)?.button)
+    }
+
+    @Test fun draggingPastTheScreenEdgeKeepsTheButtonVisible() {
+        val target = l.dragTargetAt(l.a.cx, l.a.cy)!!
+        val moved = l.movedPosition(target, 2 * l.width, -l.height)
+        val custom = TouchLayout(l.width, l.height, 3f, mapOf(target.button to moved))
+
+        assertEquals(l.width, custom.a.cx + custom.a.r, 0.01f)
+        assertEquals(0f, custom.a.cy - custom.a.r, 0.01f)
+        assertEquals(GbaKeys.A, custom.hit(custom.a.cx, custom.a.cy))
+    }
+
+    @Test fun layoutPreferencesRoundTripAndIgnoreInvalidEntries() {
+        val positions = mapOf(TouchButton.A to TouchPosition(0.6f, 0.3f), TouchButton.DPAD to TouchPosition(0.2f, 0.7f))
+        val encoded = TouchControlsSettings.encodePositions(positions)
+
+        assertEquals(positions, TouchControlsSettings.decodePositions("$encoded;START:NaN:0.5;MENU:1.1:0.2;NEW:0.5:0.5"))
+        assertEquals(emptyMap<TouchButton, TouchPosition>(), TouchControlsSettings.decodePositions(null))
+    }
 }

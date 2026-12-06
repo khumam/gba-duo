@@ -17,7 +17,13 @@ object NativeCore {
     external fun load(rom: ByteArray, savePath: String): Boolean
 
     /** Runs one frame with the given key bitmask (see [GbaKeys]; GB/GBC ignore L and R). */
-    external fun runFrame(keys: Int)
+    external fun runFrame(keys: Int, allowPackConfirm: Boolean)
+
+    /** On the emulation thread, after loading a ROM and before the first frame. */
+    external fun addCheatSet(lines: Array<String>): Boolean
+
+    /** On the emulation thread. Removes active sets and rejects new ones until the core unloads. */
+    external fun blockCheats()
 
     /** Direct RGBA8888 buffer, [videoWidth] x [videoHeight], valid until the next [unload]. */
     external fun videoBuffer(): ByteBuffer?

@@ -69,6 +69,7 @@ class PlayerActivity : Activity() {
     /** Read once as the game starts; see [HardcoreMode]. */
     private val hardcore by lazy { HardcoreMode.enabled(this) }
     private lateinit var emu: EmuThread
+    private var stopHardcoreObserver: (() -> Unit)? = null
     private lateinit var audioOut: AudioOut
     private var quickMenu: QuickMenu? = null
     private var hotkeys: HotkeyActions? = null
@@ -168,8 +169,16 @@ class PlayerActivity : Activity() {
         gameView.setTiltShift(TiltShiftSettings.default(this))
         val ambientOn = storage.settings.getString(GameSettingsKeys.AMBIENT) == GameSettingsKeys.AMBIENT_ON
         gameView.setAmbient(ambientOn)
-        emu = EmuThread(romBytes, storage.saveFile.absolutePath, gameView, audioOut, input)
+        val cheatAccess = HardcoreMode.cheatAccess(this)
+        emu = EmuThread(romBytes, storage.saveFile.absolutePath, gameView, audioOut, input, cheatAccess.generation)
         emu.hardcore = hardcore
+        stopHardcoreObserver = HardcoreMode.observe(this) { enabled -> if (enabled) emu.requestCheatLock() }
+        if (cheatAccess.blocked || HardcoreMode.cheatAccess(this) != cheatAccess) emu.requestCheatLock()
+        emu.onCheatsRejected = {
+            runOnUiThread {
+                if (!isFinishing) Toast.makeText(this, R.string.cheats_rejected, Toast.LENGTH_LONG).show()
+            }
+        }
         if (AutoState.save(this)) emu.autoSavePath = storage.autoState.absolutePath
         if (AutoState.load(this)) emu.autoLoadPath = storage.autoState.absolutePath
         emu.wideMode = when (storage.settings.getString(GameSettingsKeys.WIDE)) {
@@ -195,7 +204,8 @@ class PlayerActivity : Activity() {
     /** Settings > Controller > Touch controller: the on-screen GBA buttons, just above the game picture. */
     private fun addTouchController(gameView: GameView) {
         val root = gameView.parent as ViewGroup
-        val view = TouchControllerView(this, onKeys = { input.touchKeys = it }, onMenu = ::openQuickMenu)
+        val view = TouchControllerView(this, TouchControlsSettings.positions(this),
+            onKeys = { input.touchKeys = it }, onMenu = ::openQuickMenu)
         root.addView(view, root.indexOfChild(gameView) + 1, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         touchController = view
     }
@@ -634,6 +644,7 @@ class PlayerActivity : Activity() {
     }
 
     override fun onDestroy() {
+        stopHardcoreObserver?.invoke()
         achievementPopups?.detach()
         playerNotes?.remove()
         perfOverlay?.detach()

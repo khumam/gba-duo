@@ -3,6 +3,7 @@ package com.khumam.gbaduo.emu
 import android.os.Process
 import android.util.Log
 import com.khumam.gbaduo.achievements.RetroAchievements
+import com.khumam.gbaduo.cheats.GameCheats
 import com.khumam.gbaduo.companion.CompanionSnapshot
 import com.khumam.gbaduo.companion.LuaScript
 import com.khumam.gbaduo.companion.NativeCoreMemoryReader
@@ -26,6 +27,7 @@ class EmuThread(
     private val gameView: GameView,
     private val audioOut: AudioOut,
     private val input: InputMapper,
+    private val cheatGeneration: Long,
 ) : Thread("gbaduo-emu") {
 
     @Volatile private var running = false
@@ -34,6 +36,16 @@ class EmuThread(
 
     /** Hardcore mode: no fast-forward, no save or load states, no writes to the game. Set before [start]. */
     @Volatile var hardcore = false
+    @Volatile private var cheatLockRequested = false
+    private var cheatLockApplied = false
+
+    /** Can be requested from Settings while the current game is running. */
+    fun requestCheatLock() {
+        cheatLockRequested = true
+    }
+
+    /** Called on the emulation thread if mGBA rejects any enabled cheat set. */
+    var onCheatsRejected: (() -> Unit)? = null
 
     private val frameNanos = (1_000_000_000.0 / 59.7275).toLong()
 
@@ -180,10 +192,12 @@ class EmuThread(
         audioOut.start()
         running = true
         loadAutoState()
+        if (!enforceCheatLock()) applyCheats()
 
         var nextFrameAt = System.nanoTime()
         var audioPaused = false
         while (running) {
+            enforceCheatLock()
             if (autoSaveRequested) writeAutoState()
             if (paused) {
                 if (!audioPaused) {
@@ -209,7 +223,9 @@ class EmuThread(
             applyWide()
             applyLighting()
             repeat(speed) {
-                NativeCore.runFrame(input.keys())
+                enforceCheatLock()
+                val allowPackConfirm = GameScriptAccess.mayWrite(GameScriptAccess.effective(writeAccess, hardcore))
+                NativeCore.runFrame(input.keys(), allowPackConfirm)
                 framesRun++
                 runGameFrame()
                 RetroAchievements.frame()
@@ -281,6 +297,27 @@ class EmuThread(
         val rom = romBytes ?: return false
         romBytes = null
         return NativeCore.load(rom, savePath)
+    }
+
+    private fun applyCheats() {
+        val gameDir = saveFile.parentFile ?: return
+        var rejected = false
+        for ((source, lines) in GameCheats(gameDir, cheatGeneration).groups()) {
+            if (enforceCheatLock()) break
+            if (!NativeCore.addCheatSet(lines.toTypedArray())) {
+                Log.w(TAG, "mGBA rejected cheats from $source")
+                rejected = true
+            }
+        }
+        if (rejected) onCheatsRejected?.invoke()
+    }
+
+    private fun enforceCheatLock(): Boolean {
+        if (!cheatLockApplied && (hardcore || cheatLockRequested)) {
+            NativeCore.blockCheats()
+            cheatLockApplied = true
+        }
+        return cheatLockApplied
     }
 
     /**

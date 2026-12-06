@@ -9,7 +9,9 @@ import android.graphics.RectF
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import com.khumam.gbaduo.controls.TouchButton
 import com.khumam.gbaduo.controls.TouchLayout
+import com.khumam.gbaduo.controls.TouchPosition
 import com.khumam.gbaduo.emu.GbaKeys
 import com.khumam.gbaduo.library.ui.Fonts
 import com.khumam.gbaduo.library.ui.Pixel
@@ -23,13 +25,25 @@ import com.khumam.gbaduo.library.ui.Pixel
 @SuppressLint("ViewConstructor")
 class TouchControllerView(
     context: Context,
-    private val onKeys: (Int) -> Unit,
-    private val onMenu: () -> Unit,
+    positions: Map<TouchButton, TouchPosition> = emptyMap(),
+    private val onKeys: (Int) -> Unit = {},
+    private val onMenu: () -> Unit = {},
+    private val editing: Boolean = false,
 ) : View(context) {
 
+    var positions = positions
+        private set
     private var layout: TouchLayout? = null
     private val fingers = HashMap<Int, Int>()   // pointer id → bits under it
     private var held = 0
+    private data class Drag(val pointerId: Int, val target: TouchLayout.DragTarget, val offsetX: Float, val offsetY: Float)
+
+    private var drag: Drag? = null
+    private var previewWidth = 0
+    private var previewHeight = 0
+    private var previewScale = 1f
+    private var previewLeft = 0f
+    private var previewTop = 0f
 
     private val density = resources.displayMetrics.density
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -46,11 +60,41 @@ class TouchControllerView(
     private val rect = RectF()
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        layout = TouchLayout(w.toFloat(), h.toFloat(), density)
+        rebuildLayout()
+    }
+
+    /** The preview is a scaled copy of the full game window, even with an editor toolbar. */
+    fun setPreviewViewport(width: Int, height: Int) {
+        if (previewWidth == width && previewHeight == height) return
+        previewWidth = width
+        previewHeight = height
+        drag = null
+        rebuildLayout()
+    }
+
+    fun resetPositions() {
+        positions = emptyMap()
+        drag = null
+        rebuildLayout()
+    }
+
+    private fun rebuildLayout() {
+        val layoutWidth = if (editing) previewWidth else width
+        val layoutHeight = if (editing) previewHeight else height
+        if (layoutWidth <= 0 || layoutHeight <= 0 || width <= 0 || height <= 0) return
+        previewScale = minOf(width.toFloat() / layoutWidth, height.toFloat() / layoutHeight)
+        previewLeft = (width - layoutWidth * previewScale) / 2
+        previewTop = (height - layoutHeight * previewScale) / 2
+        layout = TouchLayout(layoutWidth.toFloat(), layoutHeight.toFloat(), density, positions)
+        invalidate()
     }
 
     /** Lifts every finger: for focus loss, a dialog opening or the view being hidden. */
     fun releaseAll() {
+        if (drag != null) {
+            drag = null
+            invalidate()
+        }
         fingers.clear()
         publish()
     }
@@ -68,6 +112,7 @@ class TouchControllerView(
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val l = layout ?: return false
+        if (editing) return editPosition(event, l)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val i = event.actionIndex
@@ -90,6 +135,33 @@ class TouchControllerView(
         return true
     }
 
+    private fun editPosition(event: MotionEvent, layout: TouchLayout): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val x = (event.x - previewLeft) / previewScale
+                val y = (event.y - previewTop) / previewScale
+                val target = layout.dragTargetAt(x, y) ?: return false
+                drag = Drag(event.getPointerId(0), target, target.x - x, target.y - y)
+                invalidate()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val active = drag ?: return false
+                val index = event.findPointerIndex(active.pointerId)
+                if (index >= 0) {
+                    val x = (event.getX(index) - previewLeft) / previewScale + active.offsetX
+                    val y = (event.getY(index) - previewTop) / previewScale + active.offsetY
+                    positions = positions + (active.target.button to layout.movedPosition(active.target, x, y))
+                    rebuildLayout()
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                if (event.getPointerId(event.actionIndex) == drag?.pointerId) releaseAll()
+            }
+            MotionEvent.ACTION_CANCEL -> releaseAll()
+        }
+        return true
+    }
+
     private fun publish() {
         var now = 0
         for (bits in fingers.values) now = now or bits
@@ -103,28 +175,37 @@ class TouchControllerView(
 
     override fun onDraw(canvas: Canvas) {
         val l = layout ?: return
+        if (editing) {
+            canvas.save()
+            canvas.translate(previewLeft, previewTop)
+            canvas.scale(previewScale, previewScale)
+            canvas.clipRect(0f, 0f, l.width, l.height)
+            fill.color = Pixel.INK_SOFT
+            canvas.drawRect(0f, 0f, l.width, l.height, fill)
+        }
         drawDpad(canvas, l)
         for (b in l.rounds) {
-            val down = b.bits != TouchLayout.MENU && held and b.bits != 0
+            val down = drag?.target?.button == b.button || (b.bits != TouchLayout.MENU && held and b.bits != 0)
             fill.color = face(down)
             canvas.drawCircle(b.cx, b.cy, b.r, fill)
             canvas.drawCircle(b.cx, b.cy, b.r, stroke)
             label(canvas, b.label, b.cx, b.cy, b.r * 0.9f)
         }
         for (p in l.pills) {
-            fill.color = face(held and p.bits != 0)
+            fill.color = face(drag?.target?.button == p.button || held and p.bits != 0)
             rect.set(p.left, p.top, p.right, p.bottom)
             val corner = (p.bottom - p.top) / 2
             canvas.drawRoundRect(rect, corner, corner, fill)
             canvas.drawRoundRect(rect, corner, corner, stroke)
             label(canvas, p.label, p.cx, p.cy, if (p.label.length > 1) (p.bottom - p.top) * 0.42f else (p.bottom - p.top) * 0.6f)
         }
+        if (editing) canvas.restore()
     }
 
     private fun drawDpad(canvas: Canvas, l: TouchLayout) {
         val arm = l.dpadR * 0.36f        // half an arm's width
         val corner = arm * 0.35f
-        fill.color = face(false)
+        fill.color = face(drag?.target?.button == TouchButton.DPAD)
         rect.set(l.dpadX - l.dpadR, l.dpadY - arm, l.dpadX + l.dpadR, l.dpadY + arm)
         canvas.drawRoundRect(rect, corner, corner, fill)
         canvas.drawRoundRect(rect, corner, corner, stroke)

@@ -434,3 +434,14 @@ Find real addresses before you write anything, and check a "safe to act"
 condition first: a wrong write can crash the game or spoil the save. See
 [`examples/zelda-items`](examples/zelda-items) and its notes on finding addresses.
 
+
+## Confirming a native game menu
+
+`input.confirm()` queues one A-button press, held for four emulated frames. It uses the same
+Game Changes permission as `mem.write*` and runs only inside an authorized companion tap.
+The game handles the selected menu command, its validation, and any inventory changes.
+Physical input takes precedence.
+
+Label the button **Confirm in game (A)** and tell the player which native selection to make
+first. The return value reports whether a press was queued. Read the next live snapshot
+to observe the game's result. Use `input and input.confirm` to detect support on older app builds.

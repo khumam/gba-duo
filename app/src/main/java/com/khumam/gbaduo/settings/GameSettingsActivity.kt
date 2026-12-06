@@ -4,10 +4,12 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.View
 import android.widget.Toast
 import android.view.ViewGroup
 import android.widget.TextView
 import com.khumam.gbaduo.R
+import com.khumam.gbaduo.achievements.HardcoreMode
 import com.khumam.gbaduo.emu.ColorCorrection
 import com.khumam.gbaduo.emu.ColorSettings
 import com.khumam.gbaduo.emu.ShaderChoice
@@ -36,6 +38,9 @@ class GameSettingsActivity : PixelPage() {
     private lateinit var shaderSummary: TextView
     private lateinit var colorSummary: TextView
     private lateinit var coverSummary: TextView
+    private lateinit var cheatsCard: View
+    private lateinit var cheatsSummary: TextView
+    private var stopHardcoreObserver: (() -> Unit)? = null
     private val io = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -60,12 +65,40 @@ class GameSettingsActivity : PixelPage() {
         coverSummary = menuCard(R.drawable.ic_settings, Pixel.PINK, getString(R.string.game_settings_artwork), "") { openCover() }.second
         renderCover()
 
+        val (cheats, cheatsText) = menuCard(R.drawable.ic_settings, Pixel.MINT, getString(R.string.cheats_title), "") {
+            if (!HardcoreMode.enabled(this)) startActivity(Intent(this, CheatsActivity::class.java).putExtras(intent))
+        }
+        cheatsCard = cheats
+        cheatsSummary = cheatsText
+        renderCheats(HardcoreMode.enabled(this))
+
         content.addView(label(getString(R.string.game_settings_patch)), spaced(24))
         menuCard(R.drawable.ic_folders, Pixel.YELLOW, getString(R.string.patch_apply), getString(R.string.patch_apply_desc)) { pickPatch() }
 
         content.addView(label(getString(R.string.game_settings_save)), spaced(24))
         menuCard(R.drawable.ic_save, Pixel.CORAL, getString(R.string.save_load), getString(R.string.save_load_desc)) { pickSave() }
         focusFirst(shaderCard)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!::cheatsCard.isInitialized) return
+        stopHardcoreObserver = HardcoreMode.observe(this, ::renderCheats)
+        renderCheats(HardcoreMode.enabled(this))
+    }
+
+    override fun onStop() {
+        stopHardcoreObserver?.invoke()
+        stopHardcoreObserver = null
+        super.onStop()
+    }
+
+    private fun renderCheats(hardcore: Boolean) {
+        cheatsCard.isEnabled = !hardcore
+        cheatsCard.isClickable = !hardcore
+        cheatsCard.isFocusable = !hardcore
+        cheatsCard.alpha = if (hardcore) 0.65f else 1f
+        cheatsSummary.setText(if (hardcore) R.string.cheats_hardcore else R.string.cheats_game_settings)
     }
 
     override fun onResume() {

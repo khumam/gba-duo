@@ -28,6 +28,7 @@ static bool layers_valid(const struct WideWorld* w) {
             if (l->chunkW < 1 || l->chunkW > 64 || l->chunkH < 1 || l->chunkH > 64 || (l->chunkCodec != 0 && l->chunkCodec != 1)) return false;
             continue;
         }
+        if (l->tileMode != 0 && l->tileMode != 2) return false;
         if (l->gridW < 1 || l->gridW > MAX_CELLS || l->gridH < 1 || l->gridH > MAX_CELLS ||
             l->stride < l->gridW || l->stride > MAX_CELLS || (l->cellBytes != 0 && l->cellBytes != 2 && l->cellBytes != 4) ||
             l->idShift < 0 || l->idShift > 4) {
@@ -266,12 +267,6 @@ static bool chunk_entry(const struct WideLayer* l, int32_t wx, int32_t wy, uint1
 }
 
 /* The palette index of one pixel of an 8bpp tile entry. */
-static int tile8_index(const struct WideLayer* l, uint16_t entry, int tx, int ty) {
-    int x = (entry & 0x400) ? 7 - tx : tx;
-    int y = (entry & 0x800) ? 7 - ty : ty;
-    return gbaduo_bus_read8(l->tiles + (uint32_t) (entry & 0x3FF) * 64u + (uint32_t) y * 8u + (uint32_t) x);
-}
-
 /* The palette index of pixel ([tx], [ty]) of the tile [entry] names, or 0 for transparent;
  * [bank] gets that entry's palette bank. */
 static int tile_index(const struct WideWorld* w, uint16_t entry, int tx, int ty, int* bank) {
@@ -285,6 +280,16 @@ static int tile_index(const struct WideWorld* w, uint16_t entry, int tx, int ty,
 
 /* The tile entry of layer [l] at world pixel ([wx], [wy]) and the pixel inside it; false outside the grid. */
 static bool layer_entry(const struct WideLayer* l, int32_t wx, int32_t wy, uint16_t* entry, int* tx, int* ty) {
+    if (l->tileMode == 2) {
+        int64_t x = (int64_t) wx + l->dx;
+        int64_t y = (int64_t) wy + l->dy;
+        if (x < 0 || y < 0 || x >= (int64_t) l->gridW * 8 || y >= (int64_t) l->gridH * 8) return false;
+        uint32_t cell = (uint32_t) ((y / 8) * l->stride + x / 8);
+        *entry = gbaduo_bus_read16(l->grid + cell * 2u);
+        *tx = (int) (x & 7);
+        *ty = (int) (y & 7);
+        return true;
+    }
     int32_t cx = floor_div(wx, 16);
     int32_t cy = floor_div(wy, 16);
     if (cx < 0 || cx >= l->gridW || cy < 0 || cy >= l->gridH) return false;
@@ -305,35 +310,15 @@ static bool layer_entry(const struct WideLayer* l, int32_t wx, int32_t wy, uint1
     return true;
 }
 
-static uint32_t layered_pixel(const struct WideWorld* w, const uint32_t pal[256], int32_t wx, int32_t wy) {
-    bool inside = false;
-    for (int i = w->layerCount - 1; i >= 0; i--) {
-        const struct WideLayer* l = &w->layers[i];
-        uint16_t entry;
-        int tx, ty;
-        if (l->tileMode == 1) {
-            if (!chunk_entry(l, wx, wy, &entry, &tx, &ty)) continue;
-            inside = true;
-            int index8 = tile8_index(l, entry, tx, ty);
-            if (index8 != 0) return pal[index8];
-            continue;
-        }
-        if (!layer_entry(l, wx, wy, &entry, &tx, &ty)) continue;
-        inside = true;
-        int x = (entry & 0x400) ? 7 - tx : tx;
-        int y = (entry & 0x800) ? 7 - ty : ty;
-        uint8_t b = gbaduo_bus_read8(l->tiles + (uint32_t) (entry & 0x3FF) * 32u + (uint32_t) y * 4u + (uint32_t) (x >> 1));
-        int index = (x & 1) ? b >> 4 : b & 0x0F;
-        if (index != 0) return pal[(entry >> 12) * 16 + index];
-    }
-    return inside ? pal[0] : 0;
-}
+static void layered_span(const struct WideWorld* w, const uint32_t* pal, int32_t wy, int32_t wx, int n, uint32_t* out);
 
 uint32_t wide_pixel(const struct WideWorld* w, int32_t wx, int32_t wy) {
     if (w->layerCount != 0) {
         uint32_t pal[256];
         for (int i = 0; i < 256; i++) pal[i] = wide_color(gbaduo_bus_read16(w->palette + (uint32_t) i * 2u));
-        return layered_pixel(w, pal, wx, wy);
+        uint32_t color;
+        layered_span(w, pal, wy, wx, 1, &color);
+        return color;
     }
     int32_t cx = floor_div(wx, 16);
     int32_t cy = floor_div(wy, 16);
@@ -440,6 +425,15 @@ static void span(const struct WideWorld* w, const uint32_t* pal, int32_t wy, int
 
 /* [n] (1..8) pixels of a layered world, inside one 8-pixel tile column of every layer (wide_row splits the spans there):
  * per layer, one set of bus reads. */
+static uint32_t alpha_blend(uint32_t over, uint32_t ground, unsigned eva, unsigned evb) {
+    uint32_t res = 0;
+    for (int shift = 0; shift < 24; shift += 8) {
+        uint32_t v = (((over >> shift) & 0xFF) * eva + ((ground >> shift) & 0xFF) * evb) / 16u;
+        res |= (v > 255u ? 255u : v) << shift;
+    }
+    return res;
+}
+
 static void layered_span(const struct WideWorld* w, const uint32_t* pal, int32_t wy, int32_t wx, int n, uint32_t* out) {
     uint32_t rows[WIDE_MAX_LAYERS] = {0};
     uint8_t rows8[WIDE_MAX_LAYERS][8];
@@ -473,22 +467,26 @@ static void layered_span(const struct WideWorld* w, const uint32_t* pal, int32_t
     }
     for (int k = 0; k < n; k++) {
         uint32_t color = inside ? pal[0] : 0;
+        const struct WideLayer* source = NULL;
         for (int i = w->layerCount - 1; i >= 0; i--) {
             if (!has[i]) continue;
-            if (w->layers[i].tileMode == 1) {
+            const struct WideLayer* layer = &w->layers[i];
+            int index;
+            if (layer->tileMode == 1) {
                 int x = (entries[i] & 0x400) ? 7 - (tx0[i] + k) : tx0[i] + k;
-                int index8 = rows8[i][x & 7];
-                if (index8 != 0) {
-                    color = pal[index8];
-                    break;
-                }
-                continue;
+                index = rows8[i][x & 7];
+            } else {
+                index = row_index(rows[i], entries[i], tx0[i] + k);
+                if (index != 0) index += (entries[i] >> 12) * 16;
             }
-            int index = row_index(rows[i], entries[i], tx0[i] + k);
-            if (index != 0) {
-                color = pal[(entries[i] >> 12) * 16 + index];
+            if (index == 0) continue;
+            if (source != NULL) {
+                if (layer->blendTarget) color = alpha_blend(color, pal[index], (unsigned) source->alphaA, (unsigned) source->alphaB);
                 break;
             }
+            color = pal[index];
+            if (layer->tileMode != 2 || layer->alphaA < 0) break;
+            source = layer;
         }
         out[k] = color;
     }
@@ -499,9 +497,9 @@ static void wide_row(const struct WideWorld* w, const uint32_t* pal, int32_t wy,
     if (w->layerCount != 0) {
         while (n > 0) {
             int inTile = 8 - (int) ((uint32_t) wx & 7u);
-            for (int i = 0; i < w->layerCount; i++) { /* a chunk layer's tiles line up with its own origin, not the world's */
-                if (w->layers[i].tileMode != 1) continue;
-                int t = 8 - (int) ((uint32_t) (wx + w->layers[i].dx) & 7u);
+            for (int i = 0; i < w->layerCount; i++) { /* direct and chunk layers can offset their origins */
+                if (w->layers[i].tileMode == 0) continue;
+                int t = 8 - (int) (((uint32_t) wx + (uint32_t) w->layers[i].dx) & 7u);
                 if (t < inTile) inTile = t;
             }
             int m = n < inTile ? n : inTile;
@@ -592,25 +590,25 @@ static void paint_markers(const struct WideWorld* w, uint32_t* buf, int stride, 
     }
 }
 
+/* Palette index in a wrapping GBA text background, with 0 meaning transparent. */
+static int screenblock_index(const struct WideOverlay* block, int sx, int sy) {
+    int mx = (sx + block->scrollX) & 255;
+    int my = (sy + block->scrollY) & 255;
+    uint16_t entry = gbaduo_bus_read16(block->map + (uint32_t) ((my >> 3) * 32 + (mx >> 3)) * 2u);
+    int tx = mx & 7, ty = my & 7;
+    if (entry & 0x400) tx = 7 - tx;
+    if (entry & 0x800) ty = 7 - ty;
+    uint8_t b = gbaduo_bus_read8(block->tiles + (uint32_t) (entry & 0x3FF) * 32u + (uint32_t) ty * 4u + (uint32_t) (tx >> 1));
+    int index = (tx & 1) ? b >> 4 : b & 0x0F;
+    return index == 0 ? 0 : (entry >> 12) * 16 + index;
+}
+
 /* The overlay over [n] pixels of [line], whose first pixel is at screen x [sx] on screen row [sy]. */
 static void overlay_row(const struct WideWorld* w, const uint32_t* pal, int sx, int sy, int n, uint32_t* line) {
     const struct WideOverlay* o = &w->overlay;
-    int my = (sy + o->scrollY) & 255;
     for (int k = 0; k < n; k++) {
-        int mx = (sx + k + o->scrollX) & 255;
-        uint16_t entry = gbaduo_bus_read16(o->map + (uint32_t) ((my >> 3) * 32 + (mx >> 3)) * 2u);
-        int tx = mx & 7, ty = my & 7;
-        if (entry & 0x400) tx = 7 - tx;
-        if (entry & 0x800) ty = 7 - ty;
-        uint8_t b = gbaduo_bus_read8(o->tiles + (uint32_t) (entry & 0x3FF) * 32u + (uint32_t) ty * 4u + (uint32_t) (tx >> 1));
-        int idx = (tx & 1) ? b >> 4 : b & 0x0F;
-        if (idx == 0) continue;
-        uint32_t over = pal[(entry >> 12) * 16 + idx], ground = line[k], res = 0;
-        for (int shift = 0; shift < 24; shift += 8) {
-            uint32_t v = (((over >> shift) & 0xFF) * (uint32_t) o->eva + ((ground >> shift) & 0xFF) * (uint32_t) o->evb) / 16u;
-            res |= (v > 255u ? 255u : v) << shift;
-        }
-        line[k] = res;
+        int idx = screenblock_index(o, sx + k, sy);
+        if (idx != 0) line[k] = alpha_blend(pal[idx], line[k], (unsigned) o->eva, (unsigned) o->evb);
     }
 }
 
@@ -667,26 +665,30 @@ void wide_render(const struct WideWorld* w, uint32_t* out, int width, int height
     }
 }
 
+static void compare_seam_span(const struct WideWorld* w, const uint32_t* pal, const uint32_t* line,
+                              int start, int row, int count, int* same, int* checked) {
+    uint32_t want[WIDE_FRAME_W];
+    wide_row(w, pal, w->y + row, w->x + start, count, want, false);
+    for (int k = 0; k < count; k++) {
+        if (w->seamMask.present && screenblock_index(&w->seamMask, start + k, row) != 0) continue;
+        if (close_enough(line[start + k], want[k])) (*same)++;
+        (*checked)++;
+    }
+}
+
 float wide_seam_match(const struct WideWorld* w, const uint32_t* buf, int stride, int left, int top, bool rows) {
     if (!wide_world_valid(w)) return 0.0f;
     uint32_t pal[256];
     load_palette(w, pal);
     int same = 0;
     int checked = 0;
-    uint32_t want[WIDE_FRAME_W];
     for (int row = 0; row < WIDE_FRAME_H; row++) {
         const uint32_t* line = buf + (size_t) (top + row) * (size_t) stride + left;
-        int32_t wy = w->y + row;
-        wide_row(w, pal, wy, w->x, SEAM_COLUMNS, want, false);
-        for (int k = 0; k < SEAM_COLUMNS; k++) {
-            if (close_enough(line[k], want[k])) same++;
-        }
-        wide_row(w, pal, wy, w->x + WIDE_FRAME_W - SEAM_COLUMNS, SEAM_COLUMNS, want, false);
-        for (int k = 0; k < SEAM_COLUMNS; k++) {
-            if (close_enough(line[WIDE_FRAME_W - SEAM_COLUMNS + k], want[k])) same++;
-        }
-        checked += 2 * SEAM_COLUMNS;
+        compare_seam_span(w, pal, line, 0, row, SEAM_COLUMNS, &same, &checked);
+        compare_seam_span(w, pal, line, WIDE_FRAME_W - SEAM_COLUMNS, row, SEAM_COLUMNS, &same, &checked);
     }
+    /* There must still be enough visible world to distinguish it from a menu. */
+    if (checked < 4 * SEAM_COLUMNS * SEAM_COLUMNS) return 0.0f;
     float share = (float) same / (float) checked;
     if (rows) {
         same = 0;
@@ -695,15 +697,13 @@ float wide_seam_match(const struct WideWorld* w, const uint32_t* buf, int stride
         int span = WIDE_FRAME_W - 2 * SEAM_COLUMNS;
         for (int k = 0; k < 2 * SEAM_COLUMNS; k++) {
             int row = k < SEAM_COLUMNS ? k : WIDE_FRAME_H - 2 * SEAM_COLUMNS + k;
-            const uint32_t* line = buf + (size_t) (top + row) * (size_t) stride + left + SEAM_COLUMNS;
-            wide_row(w, pal, w->y + row, w->x + SEAM_COLUMNS, span, want, false);
-            for (int c = 0; c < span; c++) {
-                if (close_enough(line[c], want[c])) same++;
-            }
-            checked += span;
+            const uint32_t* line = buf + (size_t) (top + row) * (size_t) stride + left;
+            compare_seam_span(w, pal, line, SEAM_COLUMNS, row, span, &same, &checked);
         }
-        float rowShare = (float) same / (float) checked + ROW_SLACK;
-        if (rowShare < share) share = rowShare;
+        if (checked >= span) {
+            float rowShare = (float) same / (float) checked + ROW_SLACK;
+            if (rowShare < share) share = rowShare;
+        }
     }
     return share;
 }
@@ -828,8 +828,16 @@ static bool world_bounds(const struct WideWorld* w, struct WideBounds* b) {
     b->x1 = 0;
     b->y1 = 0;
     for (int i = 0; i < w->layerCount; i++) {
-        if ((int64_t) w->layers[i].gridW * 16 > b->x1) b->x1 = (int64_t) w->layers[i].gridW * 16;
-        if ((int64_t) w->layers[i].gridH * 16 > b->y1) b->y1 = (int64_t) w->layers[i].gridH * 16;
+        const struct WideLayer* l = &w->layers[i];
+        const int size = l->tileMode == 2 ? 8 : 16;
+        const int64_t x = l->tileMode == 2 ? -(int64_t) l->dx : 0;
+        const int64_t y = l->tileMode == 2 ? -(int64_t) l->dy : 0;
+        const int64_t right = x + (int64_t) l->gridW * size;
+        const int64_t bottom = y + (int64_t) l->gridH * size;
+        if (i == 0 || x < b->x0) b->x0 = x;
+        if (i == 0 || y < b->y0) b->y0 = y;
+        if (i == 0 || right > b->x1) b->x1 = right;
+        if (i == 0 || bottom > b->y1) b->y1 = bottom;
     }
     return true;
 }

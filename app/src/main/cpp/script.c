@@ -83,6 +83,8 @@ struct GbaDuoScript {
     /* mem.write*: open only for the length of one action call made with may_write
      * (see gbaduo_script_action); tapBytesLeft is that call's remaining allowance. */
     bool writeWindow;
+    bool requestedConfirm;
+    unsigned confirmFrames;
     uint32_t tapBytesLeft;
     /* game.lua: consecutive errors of frame() / wide(); five of either switch it off. */
     int errorStreak[3];
@@ -282,6 +284,29 @@ static int write_refused(lua_State* L, const char* why) {
     lua_pushboolean(L, 0);
     lua_pushstring(L, why);
     return 2;
+}
+
+static int l_input_confirm(lua_State* L) {
+    if (g_active != &g_scripts[SCRIPT_COMPANION] || !g_script.writeWindow) {
+        return write_refused(L, "confirmation requires Game Changes permission and a companion tap");
+    }
+    if (g_script.requestedConfirm || g_script.confirmFrames) {
+        return write_refused(L, "confirmation is already queued");
+    }
+    g_script.requestedConfirm = true;
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+bool gbaduo_script_take_confirm(void) {
+    struct GbaDuoScript* companion = &g_scripts[SCRIPT_COMPANION];
+    if (!companion->confirmFrames) return false;
+    --companion->confirmFrames;
+    return true;
+}
+
+void gbaduo_script_cancel_confirm(void) {
+    g_scripts[SCRIPT_COMPANION].confirmFrames = 0;
 }
 
 static int write_checked(lua_State* L, lua_Integer address, const uint8_t* bytes, size_t size) {
@@ -1653,6 +1678,7 @@ static void push_header_text(lua_State* L, uint32_t address, int n) {
  *   version  the header's software version byte (GBA 0xBC, GB 0x14C): 0 = 1.0, 1 = 1.1 / Rev 1, ...
  *   crc32    the whole ROM's CRC32 (a patched ROM has its own)
  *   platform "gba", "gbc" or "gb"; "" with no game
+ *   wideTileGrid true when wide() accepts direct 4bpp tile grids
  *   variant  id of the manifest's `match.variants` entry the app picked for this ROM; nil when none fits
  */
 /* The manifest variant the app picked for the running ROM ("" = none); see gbaduo_script_set_variant. */
@@ -1676,7 +1702,9 @@ static void register_game(lua_State* L) {
     gbaduo_bus_game_code(code);
     int platform = gbaduo_bus_platform();
 
-    lua_createtable(L, 0, 5);
+    lua_createtable(L, 0, 7);
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "wideTileGrid");
     lua_pushstring(L, code);
     lua_setfield(L, -2, "code");
     if (platform == GBADUO_BUS_GBA) {
@@ -1723,6 +1751,14 @@ static void register_api(lua_State* L) {
     };
     luaL_newlib(L, memFuncs);
     lua_setglobal(L, "mem");
+
+    if (g_active == &g_scripts[SCRIPT_COMPANION]) {
+        static const luaL_Reg inputFuncs[] = {
+            {"confirm", l_input_confirm}, {NULL, NULL},
+        };
+        luaL_newlib(L, inputFuncs);
+        lua_setglobal(L, "input");
+    }
 
     static const luaL_Reg gfxFuncs[] = {
         {"decode", l_gfx_decode},
@@ -1824,6 +1860,8 @@ static bool load_active(const char* source, const char* packDir) {
     g_script.memUsed = 0;
     g_script.lastError[0] = '\0';
     g_script.writeWindow = false;
+    g_script.requestedConfirm = false;
+    g_script.confirmFrames = 0;
     g_script.tapBytesLeft = 0;
     memset(g_script.errorStreak, 0, sizeof(g_script.errorStreak));
     g_script.disabled = false;
@@ -2062,9 +2100,29 @@ static bool read_layers(lua_State* L, struct WideWorld* w) {
         LAYER_FIELD("stride", INT32_MIN, INT32_MAX, l->stride);
         LAYER_FIELD("gridW", INT32_MIN, INT32_MAX, l->gridW);
         LAYER_FIELD("gridH", INT32_MIN, INT32_MAX, l->gridH);
+        LAYER_FIELD("tiles", 0, UINT32_MAX, l->tiles);
+        if (!world_field_or(L, "tileSize", 8, 16, 16, &v) || (v != 8 && v != 16)) {
+            if (!g_script.lastError[0]) set_error("field 'tileSize' must be 8 or 16");
+            lua_pop(L, 1);
+            return false;
+        }
+        if (v == 8) {
+            l->tileMode = 2;
+            if (!world_field_or(L, "dx", -32768, 32767, 0, &v)) { lua_pop(L, 1); return false; }
+            l->dx = (int) v;
+            if (!world_field_or(L, "dy", -32768, 32767, 0, &v)) { lua_pop(L, 1); return false; }
+            l->dy = (int) v;
+            if (!world_field_or(L, "alphaA", -1, 16, -1, &v)) { lua_pop(L, 1); return false; }
+            l->alphaA = (int) v;
+            if (!world_field_or(L, "alphaB", 0, 16, 0, &v)) { lua_pop(L, 1); return false; }
+            l->alphaB = (int) v;
+            if (!world_field_or(L, "blendTarget", 0, 1, 0, &v)) { lua_pop(L, 1); return false; }
+            l->blendTarget = (int) v;
+            lua_pop(L, 1);
+            continue;
+        }
         LAYER_FIELD("idMask", 0, 0xFFFF, l->idMask);
         LAYER_FIELD("metatiles", 0, UINT32_MAX, l->metatiles);
-        LAYER_FIELD("tiles", 0, UINT32_MAX, l->tiles);
 #undef LAYER_FIELD
         if (!world_field_or(L, "special", 0, UINT32_MAX, 0, &v)) { lua_pop(L, 1); return false; }
         l->special = (uint32_t) v;
@@ -2138,28 +2196,32 @@ static bool read_markers(lua_State* L, struct WideWorld* w) {
     return true;
 }
 
-/* The optional `overlay` table ({ map, tiles, scrollX, scrollY, eva, evb }) of the world table on top of the stack. */
-static bool read_overlay(lua_State* L, struct WideWorld* w) {
-    lua_getfield(L, -1, "overlay");
+/* Read a 4bpp screenblock used for blending or for masking foreground UI during the seam check. */
+static bool read_screenblock(lua_State* L, const char* key, struct WideOverlay* block, bool blending) {
+    lua_getfield(L, -1, key);
     if (lua_isnil(L, -1)) {
         lua_pop(L, 1);
         return true;
     }
     if (!lua_istable(L, -1)) {
         lua_pop(L, 1);
-        set_error("field 'overlay' must be a table");
+        set_error(blending ? "field 'overlay' must be a table" : "field 'seamMask' must be a table");
         return false;
     }
     lua_Integer v;
-    bool ok = world_field(L, "map", 0, UINT32_MAX, &v);
-    if (ok) { w->overlay.map = (uint32_t) v; ok = world_field(L, "tiles", 0, UINT32_MAX, &v); }
-    if (ok) { w->overlay.tiles = (uint32_t) v; ok = world_field(L, "scrollX", -0x10000, 0x10000, &v); }
-    if (ok) { w->overlay.scrollX = (int) v; ok = world_field(L, "scrollY", -0x10000, 0x10000, &v); }
-    if (ok) { w->overlay.scrollY = (int) v; ok = world_field(L, "eva", 0, 16, &v); }
-    if (ok) { w->overlay.eva = (int) v; ok = world_field(L, "evb", 0, 16, &v); }
-    if (ok) { w->overlay.evb = (int) v; w->overlay.present = 1; }
+#define BLOCK_FIELD(name, lo, hi, dst) if (!world_field(L, name, lo, hi, &v)) { lua_pop(L, 1); return false; } dst = v
+    BLOCK_FIELD("map", 0, UINT32_MAX, block->map);
+    BLOCK_FIELD("tiles", 0, UINT32_MAX, block->tiles);
+    BLOCK_FIELD("scrollX", -0x10000, 0x10000, block->scrollX);
+    BLOCK_FIELD("scrollY", -0x10000, 0x10000, block->scrollY);
+    if (blending) {
+        BLOCK_FIELD("eva", 0, 16, block->eva);
+        BLOCK_FIELD("evb", 0, 16, block->evb);
+    }
+#undef BLOCK_FIELD
+    block->present = 1;
     lua_pop(L, 1);
-    return ok;
+    return true;
 }
 
 /* The world table on top of the stack into [out]; false (error set) for a bad field. */
@@ -2172,7 +2234,8 @@ static bool read_world(lua_State* L, struct WideWorld* out) {
     INT_FIELD("y", INT32_MIN, INT32_MAX, w.y);
     INT_FIELD("palette", 0, UINT32_MAX, w.palette);
     if (!read_markers(L, &w)) return false;
-    if (!read_overlay(L, &w)) return false;
+    if (!read_screenblock(L, "overlay", &w.overlay, true)) return false;
+    if (!read_screenblock(L, "seamMask", &w.seamMask, false)) return false;
     lua_getfield(L, -1, "bounds");
     if (!lua_isnil(L, -1)) {
         lua_Integer bx, by, bw, bh;
@@ -2475,18 +2538,23 @@ char* gbaduo_script_action(const char* name, gbaduo_push_args push, void* userda
     /* The write window is open for exactly this protected call: lua_pcall returns on
      * success and on every error (a Lua error, out of memory, the instruction budget),
      * so it's always closed again below. */
+    g_script.requestedConfirm = false;
     g_script.writeWindow = may_write;
     g_script.tapBytesLeft = SCRIPT_WRITE_MAX_PER_TAP;
     int status = lua_pcall(L, 1, 1, 0);
     g_script.writeWindow = false;
     g_script.tapBytesLeft = 0;
 
+    bool confirm = g_script.requestedConfirm;
+    g_script.requestedConfirm = false;
     if (status != LUA_OK) {
         const char* err = lua_tostring(L, -1);
         set_error(err ? err : "action failed");
         lua_pop(L, 1);
         return NULL;
     }
+    // Hold one press briefly so games that poll input on alternate frames see it.
+    if (confirm) g_script.confirmFrames = 4;
     if (!lua_istable(L, -1)) {
         lua_pop(L, 1); /* no UI changes requested */
         return NULL;
@@ -2502,6 +2570,8 @@ static void unload_active(void) {
     free_images();
     g_script.memUsed = 0;
     g_script.writeWindow = false;
+    g_script.requestedConfirm = false;
+    g_script.confirmFrames = 0;
     g_script.tapBytesLeft = 0;
 }
 

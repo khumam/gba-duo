@@ -57,6 +57,10 @@ char* gbaduo_script_action(const char* name, gbaduo_push_args push, void* userda
 /** Why the last load/tick/action failed; "" when it didn't. */
 const char* gbaduo_script_last_error(void);
 
+/** Whether the current frame is part of a queued native A press. Emulation thread only. */
+bool gbaduo_script_take_confirm(void);
+void gbaduo_script_cancel_confirm(void);
+
 void gbaduo_script_unload(void);
 
 /*

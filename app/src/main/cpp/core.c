@@ -5,6 +5,7 @@
 #include <android/log.h>
 
 #include <mgba/core/config.h>
+#include <mgba/core/cheats.h>
 #include <mgba/core/core.h>
 #include <mgba/core/blip_buf.h>
 #include <mgba/core/serialize.h>
@@ -26,6 +27,8 @@
 
 struct GbaDuoState {
     struct mCore* core;
+    struct mCheatDevice* cheatDevice;
+    bool cheatsBlocked;
     color_t* videoBuffer;
     size_t videoBufferBytes;
     unsigned videoWidth;
@@ -311,16 +314,63 @@ static void probe_wide(void) {
 }
 
 JNIEXPORT void JNICALL
-Java_com_khumam_gbaduo_emu_NativeCore_runFrame(JNIEnv* env, jobject thiz, jint keys) {
+Java_com_khumam_gbaduo_emu_NativeCore_runFrame(JNIEnv* env, jobject thiz, jint keys, jboolean allowPackConfirm) {
     if (!g_state.core) {
         return;
     }
-    g_state.core->setKeys(g_state.core, (uint32_t) keys);
+    // Physical input cancels the queued press. Both GB and GBA map A to bit 0.
+    if (keys != 0 || allowPackConfirm != JNI_TRUE) gbaduo_script_cancel_confirm();
+    uint32_t frameKeys = gbaduo_script_take_confirm() ? 1u : (uint32_t) keys;
+    g_state.core->setKeys(g_state.core, frameKeys);
     g_state.core->runFrame(g_state.core);
     if (g_state.videoWidth > WIDE_FRAME_W || g_state.videoHeight > WIDE_FRAME_H) {
         paint_wide_margins();
     } else if (g_state.wideProbeW > 0) {
         probe_wide();
+    }
+}
+
+/* Called on the emulation thread before the first frame. Attach only a complete set, so a
+ * rejected line cannot leave half of a multi-line cheat active. */
+JNIEXPORT jboolean JNICALL
+Java_com_khumam_gbaduo_emu_NativeCore_addCheatSet(JNIEnv* env, jobject thiz, jobjectArray lines) {
+    if (!g_state.core || g_state.cheatsBlocked || !lines) return JNI_FALSE;
+    jsize count = (*env)->GetArrayLength(env, lines);
+    if (count <= 0 || count > 2048) return JNI_FALSE;
+
+    struct mCheatDevice* device = g_state.core->cheatDevice(g_state.core);
+    g_state.cheatDevice = device;
+    struct mCheatSet* set = device ? device->createSet(device, NULL) : NULL;
+    if (!set) return JNI_FALSE;
+    for (jsize i = 0; i < count; ++i) {
+        jstring line = (*env)->GetObjectArrayElement(env, lines, i);
+        const char* text = line ? (*env)->GetStringUTFChars(env, line, NULL) : NULL;
+        bool accepted = text && mCheatAddLine(set, text, 0); // detect the format for the loaded platform
+        if (text) (*env)->ReleaseStringUTFChars(env, line, text);
+        if (line) (*env)->DeleteLocalRef(env, line);
+        if (!accepted) {
+            mCheatSetDeinit(set);
+            return JNI_FALSE;
+        }
+    }
+    mCheatAddSet(device, set);
+    return JNI_TRUE;
+}
+
+/* On the emulation thread. Keep the lock for this core's lifetime and restore ROM patches
+ * before removing the sets. Removing a set also detaches its mGBA breakpoint hook. */
+JNIEXPORT void JNICALL
+Java_com_khumam_gbaduo_emu_NativeCore_blockCheats(JNIEnv* env, jobject thiz) {
+    if (!g_state.core || g_state.cheatsBlocked) return;
+    g_state.cheatsBlocked = true;
+    struct mCheatDevice* device = g_state.cheatDevice;
+    if (!device) return;
+    while (mCheatSetsSize(&device->cheats)) {
+        struct mCheatSet* set = *mCheatSetsGetPointer(&device->cheats, 0);
+        set->enabled = false;
+        mCheatRefresh(device, set);
+        mCheatRemoveSet(device, set);
+        mCheatSetDeinit(set);
     }
 }
 
@@ -500,6 +550,7 @@ Java_com_khumam_gbaduo_emu_NativeCore_loadState(JNIEnv* env, jobject thiz, jstri
     if (!vf) {
         return JNI_FALSE;
     }
+    gbaduo_script_cancel_confirm();
     bool ok = mCoreLoadStateNamed(g_state.core, vf, SAVESTATE_SAVEDATA | SAVESTATE_RTC);
     vf->close(vf);
     return ok ? JNI_TRUE : JNI_FALSE;
@@ -562,6 +613,7 @@ Java_com_khumam_gbaduo_emu_NativeCore_unload(JNIEnv* env, jobject thiz) {
     if (!g_state.core) {
         return;
     }
+    gbaduo_script_cancel_confirm();
     gbaduo_layers_set(g_state.core, false);
     mCoreConfigDeinit(&g_state.core->config);
     g_state.core->deinit(g_state.core);
