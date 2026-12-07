@@ -30,10 +30,11 @@ script), so anyone can build one for their favorite game.
 
 ## Devices
 
-| Device    | Status                                                                     |
-| --------- | -------------------------------------------------------------------------- |
-| AYN Thor  | Tested, made for it                                                        |
-| Others    | Should run on any dual-screen Android 11+ device (arm64), not yet tested   |
+| Device             | Status                                                                   |
+| ------------------ | ------------------------------------------------------------------------ |
+| AYN Thor           | Tested, made for it                                                      |
+| Retroid Pocked Duo | Tested                                                                   |
+| Others             | Should run on any dual-screen Android 11+ device (arm64), not yet tested |
 
 The companion needs a second screen. Open GBADuo on either screen: the game
 plays there and the companion takes the other one.
@@ -145,16 +146,16 @@ the save folder: each game finds its saves by checksum, whatever the file is cal
 
 These are the defaults. Change them in **Settings > Controller**.
 
-| Thor        | Game              |
-| ----------- | ----------------- |
-| D-pad       | D-pad             |
-| A / B       | A / B             |
-| L1 / R1     | L / R             |
-| Start       | Start             |
-| Select      | Select            |
-| R2 (hold)   | Fast-forward      |
-| L2 (hold)   | Rewind            |
-| BACK        | Quick menu (always) |
+| Thor      | Game                |
+| --------- | ------------------- |
+| D-pad     | D-pad               |
+| A / B     | A / B               |
+| L1 / R1   | L / R               |
+| Start     | Start               |
+| Select    | Select              |
+| R2 (hold) | Fast-forward        |
+| L2 (hold) | Rewind              |
+| BACK      | Quick menu (always) |
 
 - **Button mapping** lists every game button and the Thor button that presses it. Pick a
   row, press a button, done. A button used elsewhere swaps places with it. **Reset to
