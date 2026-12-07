@@ -101,14 +101,17 @@ the world fills all four sides, top and bottom too, so the whole screen is map.
 - **Save folder** - optionally mirror every game's saves to a folder you pick (SD
   card, a synced folder), so backups and moving to another device are file copies.
 - **Fast-forward** - hold **R2**; 2x, 3x or 4x, picked in the menu.
+- **Rewind** - hold **L2** to play the last ~15 seconds backwards (1x to 4x, picked in
+  the menu); let go to carry on from there. Off in hardcore mode, and unassigning it in Settings > Controller turns off
+  its history too.
 - **Shaders** - Off, LCD Grid, Scanlines and Scale2x built in, plus the libretro slang shader library: browse its folders in the Shader page, download a shader, and use it (translated to OpenGL ES with glslang and SPIRV-Cross).
 - **Tilt-shift** - a soft blur at the top and bottom of the picture (Off, Light, Strong).
 - **Screen options** - integer scaling, aspect ratio (Original, 4:3, 16:9, Stretch) and
   pixel-perfect output.
 - **Performance overlay** - FPS, or FPS and CPU, over the game (Settings).
 
-Press **L2** or **BACK** in a game for the menu: resume, save state, load state,
-fast-forward speed, shader, tilt-shift, integer scaling and quit.
+Press **BACK** in a game for the menu: resume, save state, load state,
+fast-forward speed, rewind speed, shader, tilt-shift, integer scaling and quit.
 
 ### Your saves
 
@@ -150,13 +153,13 @@ These are the defaults. Change them in **Settings > Controller**.
 | Start       | Start             |
 | Select      | Select            |
 | R2 (hold)   | Fast-forward      |
-| L2          | Quick menu        |
+| L2 (hold)   | Rewind            |
 | BACK        | Quick menu (always) |
 
 - **Button mapping** lists every game button and the Thor button that presses it. Pick a
   row, press a button, done. A button used elsewhere swaps places with it. **Reset to
   default** restores the table above.
-- **Hotkeys** has seven actions: open the quick menu, fast-forward (hold or toggle),
+- **Hotkeys** has eight actions: open the quick menu, fast-forward (hold or toggle), rewind (hold),
   quick save state, quick load state, next and previous save slot, and exit game. Each
   is one button, or the **hotkey button** plus a button. The hotkey button is none by
   default. While you hold it nothing reaches the game; a button it shares with a game

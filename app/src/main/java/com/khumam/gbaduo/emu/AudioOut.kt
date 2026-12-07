@@ -173,6 +173,11 @@ class AudioOut {
         }
     }
 
+    /** Drains the core's audio without playing it (frames replayed while rewinding). */
+    fun discard() {
+        NativeCore.audio(scratch)
+    }
+
     /** The speaker ran dry: allow [RAISE_MS] more slack, at most once per [RAISE_COOLDOWN_NS] (one stall, one step). */
     private fun raiseTarget() {
         val now = System.nanoTime()

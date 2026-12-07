@@ -158,7 +158,8 @@ class PlayerActivity : Activity() {
             mirror.syncIn()
         }
 
-        input = InputMapper(ControlPrefs.load(this))
+        val controls = ControlPrefs.load(this)
+        input = InputMapper(controls)
         audioOut = AudioOut()
         val gameView = findViewById<GameView>(R.id.game_view)
         gameView.setShader(savedShader)
@@ -172,6 +173,8 @@ class PlayerActivity : Activity() {
         val cheatAccess = HardcoreMode.cheatAccess(this)
         emu = EmuThread(romBytes, storage.saveFile.absolutePath, gameView, audioOut, input, cheatAccess.generation)
         emu.hardcore = hardcore
+        // No history to keep (and no cost) when no key can rewind.
+        emu.rewindEnabled = controls.actions.containsKey(HotkeyAction.REWIND)
         stopHardcoreObserver = HardcoreMode.observe(this) { enabled -> if (enabled) emu.requestCheatLock() }
         if (cheatAccess.blocked || HardcoreMode.cheatAccess(this) != cheatAccess) emu.requestCheatLock()
         emu.onCheatsRejected = {
@@ -250,6 +253,7 @@ class PlayerActivity : Activity() {
                         initialIntegerScaling = ScaleSettings.integer(this@PlayerActivity),
                         hardcore = hardcore,
                         onSetFfSpeed = { emu.ffMultiplier = it },
+                        onSetRewindSpeed = { emu.rewindMultiplier = it },
                         onSetShader = { savedShader = it; storage.settings.put(GameSettingsKeys.SHADER, it.id); gameView.setShader(it) },
                         onSetTiltShift = { TiltShiftSettings.setDefault(this@PlayerActivity, it); gameView.setTiltShift(it) },
                         onSetIntegerScaling = { ScaleSettings.setInteger(this@PlayerActivity, it); gameView.setIntegerScaling(it) },
