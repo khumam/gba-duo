@@ -9,7 +9,7 @@ import com.khumam.gbaduo.storage.GameStorage
 
 /**
  * Carries out the hotkey actions the [com.khumam.gbaduo.emu.InputMapper] hands back
- * (everything except fast-forward). Main thread only. Results of state saves and loads
+ * (everything except fast-forward and rewind). Main thread only. Results of state saves and loads
  * arrive on the emu thread, so their notes are posted to the UI thread.
  */
 class HotkeyActions(
@@ -29,7 +29,7 @@ class HotkeyActions(
             HotkeyAction.QUICK_SAVE, HotkeyAction.QUICK_LOAD, HotkeyAction.NEXT_SLOT, HotkeyAction.PREV_SLOT ->
                 if (hardcore) activity.runOnUiThread { notes.show(activity.getString(R.string.hardcore_blocked)) } else stateAction(action)
             HotkeyAction.EXIT -> confirmExit()
-            HotkeyAction.FAST_FORWARD -> Unit // handled by the InputMapper
+            HotkeyAction.FAST_FORWARD, HotkeyAction.REWIND -> Unit // held, read by the InputMapper
             HotkeyAction.COMPANION -> Unit // handled by PlayerActivity, which owns the overlay
         }
     }

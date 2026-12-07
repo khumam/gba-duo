@@ -7,6 +7,7 @@
 #include <mgba/core/config.h>
 #include <mgba/core/cheats.h>
 #include <mgba/core/core.h>
+#include <mgba/core/rewind.h>
 #include <mgba/core/blip_buf.h>
 #include <mgba/core/serialize.h>
 #include <mgba/gba/core.h>
@@ -46,6 +47,9 @@ struct GbaDuoState {
     int wideErrorLogCountdown;
     void* romBuffer;
     size_t romSize;
+    /* Rewind (see setRewind): a state before each frame, kept as diffs on mGBA's own diffing thread. */
+    struct mCoreRewindContext rewind;
+    bool rewindOn;
 };
 
 static struct GbaDuoState g_state;
@@ -556,6 +560,40 @@ Java_com_khumam_gbaduo_emu_NativeCore_loadState(JNIEnv* env, jobject thiz, jstri
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
+/* ---- rewind ------------------------------------------------------------------- */
+
+JNIEXPORT void JNICALL
+Java_com_khumam_gbaduo_emu_NativeCore_setRewind(JNIEnv* env, jobject thiz, jint frames) {
+    if (!g_state.core) {
+        return;
+    }
+    if (g_state.rewindOn) {
+        mCoreRewindContextDeinit(&g_state.rewind);
+        g_state.rewindOn = false;
+    }
+    if (frames > 0) {
+        memset(&g_state.rewind, 0, sizeof(g_state.rewind));
+        mCoreRewindContextInit(&g_state.rewind, (size_t) frames, true);
+        g_state.rewindOn = true;
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_khumam_gbaduo_emu_NativeCore_rewindPush(JNIEnv* env, jobject thiz) {
+    if (g_state.core && g_state.rewindOn) {
+        mCoreRewindAppend(&g_state.rewind, g_state.core);
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_khumam_gbaduo_emu_NativeCore_rewindStep(JNIEnv* env, jobject thiz) {
+    if (!g_state.core || !g_state.rewindOn) {
+        return JNI_FALSE;
+    }
+    gbaduo_script_cancel_confirm();
+    return mCoreRewindRestore(&g_state.rewind, g_state.core) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jstring JNICALL
 Java_com_khumam_gbaduo_emu_NativeCore_gameCode(JNIEnv* env, jobject thiz) {
     if (!g_state.core) {
@@ -615,6 +653,9 @@ Java_com_khumam_gbaduo_emu_NativeCore_unload(JNIEnv* env, jobject thiz) {
     }
     gbaduo_script_cancel_confirm();
     gbaduo_layers_set(g_state.core, false);
+    if (g_state.rewindOn) {
+        mCoreRewindContextDeinit(&g_state.rewind);
+    }
     mCoreConfigDeinit(&g_state.core->config);
     g_state.core->deinit(g_state.core);
     free(g_state.videoBuffer);

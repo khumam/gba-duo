@@ -78,6 +78,21 @@ object NativeCore {
 
     external fun saveState(path: String): Boolean
     external fun loadState(path: String): Boolean
+
+    /**
+     * On the emulation thread, after [load]: keeps the last [frames] states for rewinding ([rewindPush] /
+     * [rewindStep]); 0 turns it off and frees the buffer. Any earlier history is dropped.
+     */
+    external fun setRewind(frames: Int)
+
+    /** Before running a frame: remembers the state it starts from. No-op while rewind is off. */
+    external fun rewindPush()
+
+    /**
+     * Before running a frame, instead of [rewindPush]: goes back to the state the previous frame started from, so
+     * running the frame shows the one before. False when there is no history left (or rewind is off).
+     */
+    external fun rewindStep(): Boolean
     external fun gameCode(): String
     external fun crc32(): Long
 
