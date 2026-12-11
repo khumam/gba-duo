@@ -36,7 +36,7 @@ class HotkeysActivity : CapturePage() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        page(getString(R.string.controls_hotkeys_title), listOf("▲ ▼" to "Choose", "A" to "Change", "Y" to "Clear", "B" to "Back"))
+        page(getString(R.string.controls_hotkeys_title), listOf("▲ ▼" to getString(R.string.hint_choose), "A" to getString(R.string.hint_change), "Y" to getString(R.string.hint_clear), "B" to getString(R.string.hint_back)))
         // Results show here (and as a toast); the "press a button" prompt is a modal.
         addStatus(top = 0)
         scheme = ControlPrefs.load(this)

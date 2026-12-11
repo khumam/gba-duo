@@ -139,6 +139,14 @@
     <string name="tag_pack_update">Pack update</string>
     <string name="position_of">%1$s / %2$s</string>
     <string name="hud_games">Games</string>
+    <string name="hint_choose">Choose</string>
+    <string name="hint_open">Open</string>
+    <string name="hint_back">Back</string>
+    <string name="hint_pick">Pick</string>
+    <string name="hint_change">Change</string>
+    <string name="hint_clear">Clear</string>
+    <string name="hint_select">Select</string>
+    <string name="hint_download">Download</string>
     <string name="hint_browse">Browse</string>
     <string name="hint_pack">Pack</string>
     <string name="hint_game_settings">Game settings</string>

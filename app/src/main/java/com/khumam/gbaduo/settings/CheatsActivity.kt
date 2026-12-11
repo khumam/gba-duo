@@ -115,7 +115,7 @@ class CheatsActivity : PixelPage() {
         configuration = null
         codeList = null
         saveButton = null
-        page(getString(R.string.cheats_title), listOf("▲ ▼" to "Choose", "A" to "Open", "B" to "Back"))
+        page(getString(R.string.cheats_title), listOf("▲ ▼" to getString(R.string.hint_choose), "A" to getString(R.string.hint_open), "B" to getString(R.string.hint_back)))
         content.addView(hud(listOf(platform.label to gameTitle)), spaced(0, ViewGroup.LayoutParams.WRAP_CONTENT))
         val (card, summary) = menuCard(R.drawable.ic_folders, Pixel.MINT, getString(R.string.cheats_browse),
             getString(R.string.cheats_browse_summary), ::browseCatalog)

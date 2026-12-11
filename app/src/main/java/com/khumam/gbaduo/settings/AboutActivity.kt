@@ -31,7 +31,7 @@ class AboutActivity : PixelPage() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        page(getString(R.string.about_title), hints = listOf("A" to "Open", "B" to "Back"))
+        page(getString(R.string.about_title), hints = listOf("A" to getString(R.string.hint_open), "B" to getString(R.string.hint_back)))
 
         content.addView(hud(listOf("GBADuo" to "V${BuildConfig.VERSION_NAME}", "Build" to BuildConfig.VERSION_CODE.toString().padStart(3, '0'))),
             spaced(0, ViewGroup.LayoutParams.WRAP_CONTENT))
