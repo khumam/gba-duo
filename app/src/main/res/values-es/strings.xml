@@ -179,6 +179,11 @@
     <string name="settings_group_controls">Controles</string>
     <string name="settings_group_picture">Imagen</string>
     <string name="settings_group_companion">Companion</string>
+    <string name="language_title">Idioma</string>
+    <string name="language_summary">Textos de la app y de los companions</string>
+    <string name="language_system">Predeterminado del sistema</string>
+    <string name="language_english">English</string>
+    <string name="language_spanish">Español</string>
     <string name="settings_group_more">Más</string>
     <string name="picker_option_detail">%1$s · %2$s</string>
     <string name="scale_on">Sí: píxeles exactos, imagen más pequeña</string>
