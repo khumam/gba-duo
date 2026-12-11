@@ -21,6 +21,7 @@ import com.khumam.gbaduo.companion.android.AndroidCompanionPlatform
 import com.khumam.gbaduo.companion.style.CssWarning
 import com.khumam.gbaduo.companion.tree.CompanionTree
 import com.khumam.gbaduo.companion.ui.CompanionScreen
+import com.khumam.gbaduo.i18n.PackText
 import java.io.File
 
 /**
@@ -115,7 +116,7 @@ class CompanionController(
         packName = manifest.name
         packId = manifest.id
         content = runCatching {
-            val layout = LayoutParser.parseWithWarnings(File(packDir, manifest.layoutFile).readText())
+            val layout = PackText.forPack(manifest.id) { LayoutParser.parseWithWarnings(File(packDir, manifest.layoutFile).readText()) }
             logWarnings(manifest.layoutFile, layout.warnings)
             val styles = PackStyles.forPack(manifest, packDir)
             val builtIn = PackStyles.builtIn(context)

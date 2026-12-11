@@ -1,0 +1,17 @@
+{
+  "HP": "VT",
+  "MP": "PM",
+  "LV": "NV",
+  "Gil": "Guil",
+  "Speed": "Rapidez",
+  "Stamina": "Resistencia",
+  "Mag Defense": "Defensa mágica",
+  "Mag Evasion": "Evasión mágica",
+  "Next LV": "Siguiente",
+  "Config": "Preferencias",
+  "STATUS": "CONDICIÓN",
+  "< Stats": "< Condición",
+  "PARTY": "GRUPO",
+  "RELICS": "PRESEAS",
+  "Two relics per character": "Dos preseas por personaje"
+}
