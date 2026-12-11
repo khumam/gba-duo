@@ -9,6 +9,8 @@ import android.os.Looper
 import com.khumam.gbaduo.companion.CompanionActivity
 import com.khumam.gbaduo.companion.ui.CompanionShelfActivity
 import com.khumam.gbaduo.companion.ui.FocusBackActivity
+import com.khumam.gbaduo.i18n.Language
+import com.khumam.gbaduo.i18n.PackText
 
 /**
  * Closes the second screen's clock when the app leaves the foreground altogether (the Home or menu button): that
@@ -25,7 +27,12 @@ class GbaDuoApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        Language.apply(this)
+        PackText.configure(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            // Before each screen builds its views, so its texts come out in the chosen language.
+            override fun onActivityPreCreated(activity: Activity, savedInstanceState: Bundle?) = Language.apply(activity)
+
             override fun onActivityStarted(activity: Activity) {
                 if (!counts(activity)) return
                 started++

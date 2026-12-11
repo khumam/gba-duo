@@ -46,7 +46,7 @@ class PackCatalogActivity : PixelPage() {
         packStore = PackStore(packsDir)
         downloader = PackDownloader(UrlHttp(), packsDir, cacheDir)
 
-        page(getString(R.string.pack_web_title), listOf("▲ ▼" to "Choose", "A" to "Download", "B" to "Back"))
+        page(getString(R.string.pack_web_title), listOf("▲ ▼" to getString(R.string.hint_choose), "A" to getString(R.string.hint_download), "B" to getString(R.string.hint_back)))
         results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(results, spaced(8))
         load()
