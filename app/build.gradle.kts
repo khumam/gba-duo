@@ -13,8 +13,8 @@ android {
         applicationId = "com.khumam.gbaduo"
         minSdk = 30
         targetSdk = 35
-        versionCode = 23
-        versionName = "1.0.6"
+        versionCode = 24
+        versionName = "1.0.7"
         // True once RetroAchievements has approved GBADuo for hardcore; see HardcoreMode.unlocksAsHardcore.
         buildConfigField("boolean", "RA_HARDCORE_APPROVED", "false")
 
