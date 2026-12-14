@@ -4,7 +4,7 @@ import android.view.KeyEvent
 import com.khumam.gbaduo.emu.GbaKeys
 
 /** The things a hotkey can do, in the order the Hotkeys page lists them. */
-enum class HotkeyAction { QUICK_MENU, COMPANION, FAST_FORWARD, QUICK_SAVE, QUICK_LOAD, NEXT_SLOT, PREV_SLOT, EXIT }
+enum class HotkeyAction { QUICK_MENU, COMPANION, FAST_FORWARD, REWIND, QUICK_SAVE, QUICK_LOAD, NEXT_SLOT, PREV_SLOT, EXIT }
 
 enum class FastForwardMode { HOLD, TOGGLE }
 
@@ -43,7 +43,7 @@ sealed interface Change {
  * One button has at most one job: a game button, or a [Binding.Single] action. Giving a
  * used button to something else swaps the two. [Binding.WithHotkey] bindings only count
  * while the hotkey button is held, so they may reuse any key except the hotkey button.
- * Back is not part of the scheme: it always opens the quick menu.
+ * Back is not part of the scheme: it always opens the quick menu, which has no other key by default.
  *
  * @param buttons `GbaKeys` bit → key code.
  * @param actions an action that's missing is unassigned.
@@ -155,8 +155,8 @@ data class ControlScheme(
             ),
             hotkeyButton = null,
             actions = mapOf(
-                HotkeyAction.QUICK_MENU to Binding.Single(KeyEvent.KEYCODE_BUTTON_L2),
                 HotkeyAction.FAST_FORWARD to Binding.Single(KeyEvent.KEYCODE_BUTTON_R2),
+                HotkeyAction.REWIND to Binding.Single(KeyEvent.KEYCODE_BUTTON_L2),
             ),
             ffMode = FastForwardMode.HOLD,
         )

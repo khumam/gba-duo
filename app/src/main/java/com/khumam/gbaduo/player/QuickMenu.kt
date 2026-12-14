@@ -10,7 +10,7 @@ import com.khumam.gbaduo.emu.TiltShift
 import java.text.DateFormat
 import java.util.Date
 
-/** Pause-and-choose overlay: save/load state slots, fast-forward speed, shader, tilt-shift, integer scaling, quit. */
+/** Pause-and-choose overlay: save/load state slots, fast-forward and rewind speed, shader, tilt-shift, integer scaling, quit. */
 class QuickMenu(
     private val context: Context,
     private val emu: EmuThread,
@@ -20,12 +20,14 @@ class QuickMenu(
     initialIntegerScaling: Boolean,
     private val hardcore: Boolean,
     private val onSetFfSpeed: (Int) -> Unit,
+    private val onSetRewindSpeed: (Int) -> Unit,
     private val onSetShader: (ShaderChoice) -> Unit,
     private val onSetTiltShift: (TiltShift) -> Unit,
     private val onSetIntegerScaling: (Boolean) -> Unit,
     private val onQuit: () -> Unit,
 ) {
     private var ffSpeed = 2
+    private var rewindSpeed = 1
     private var shader = initialShader
     private var tilt = initialTilt
     private var integerScaling = initialIntegerScaling
@@ -39,7 +41,7 @@ class QuickMenu(
 
     fun show() {
         emu.paused = true
-        // Hardcore mode leaves out save state, load state and fast-forward.
+        // Hardcore mode leaves out save state, load state, fast-forward and rewind.
         val entries = buildList<Pair<String, () -> Unit>> {
             add(context.getString(R.string.resume) to { emu.paused = false })
             onShowCompanion?.let { show -> add(context.getString(R.string.companion_show) to show) }   // it keeps the game paused
@@ -47,6 +49,7 @@ class QuickMenu(
                 add(context.getString(R.string.save_state) to { showSlotPicker(save = true) })
                 add(context.getString(R.string.load_state) to { showSlotPicker(save = false) })
                 add(context.getString(R.string.ff_speed, ffSpeed) to ::cycleFfSpeed)
+                if (emu.rewindEnabled) add(context.getString(R.string.rewind_speed, rewindSpeed) to ::cycleRewindSpeed)
             }
             add(context.getString(R.string.shader_label, shader.displayName) to ::cycleShader)
             add(context.getString(R.string.tilt_label, tilt.displayName) to ::cycleTiltShift)
@@ -62,6 +65,12 @@ class QuickMenu(
     private fun cycleFfSpeed() {
         ffSpeed = when (ffSpeed) { 2 -> 3; 3 -> 4; else -> 2 }
         onSetFfSpeed(ffSpeed)
+        emu.paused = false
+    }
+
+    private fun cycleRewindSpeed() {
+        rewindSpeed = rewindSpeed % 4 + 1
+        onSetRewindSpeed(rewindSpeed)
         emu.paused = false
     }
 
