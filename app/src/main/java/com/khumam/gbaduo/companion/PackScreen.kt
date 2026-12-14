@@ -1,7 +1,9 @@
 package com.khumam.gbaduo.companion
 
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
+import kotlin.math.ln
 import kotlin.math.min
 
 /**
@@ -15,11 +17,25 @@ import kotlin.math.min
  *   designed, then scaled evenly to fit and centered; the spare bands take the pack's background colour.
  * - `native`: the pack is laid out at whatever size the screen is (a pack that reflows by itself).
  *
+ * `screen` may also be a list of such sizes, for a pack that lays out well at more than one shape:
+ *
+ * ```json
+ * "screen": [{ "width": 538, "height": 468 }, { "width": 624, "height": 468 }]
+ * ```
+ *
+ * The size whose shape (width / height) is closest to the screen's is used, the first one on a tie; the others are
+ * kept in [alternates]. Older apps read only an object, so for them a list means the default.
+ *
  * Without `screen`, a pack is taken to be drawn for the Thor's bottom screen (538 x 468 dp), where every official pack
  * was made. On a screen within [TOLERANCE] of the design size the pack is laid out natively, as before (no scaling).
  * Pure, no Android deps.
  */
-data class PackScreen(val width: Float, val height: Float, val fit: Fit = Fit.CONTAIN) {
+data class PackScreen(
+    val width: Float,
+    val height: Float,
+    val fit: Fit = Fit.CONTAIN,
+    val alternates: List<PackScreen> = emptyList(),
+) {
 
     enum class Fit { CONTAIN, NATIVE }
 
@@ -28,9 +44,23 @@ data class PackScreen(val width: Float, val height: Float, val fit: Fit = Fit.CO
 
     /** How to show the pack on a [screenWidth] x [screenHeight] dp screen; null: lay it out at the screen's own size. */
     fun place(screenWidth: Float, screenHeight: Float): Placement? {
-        if (fit == Fit.NATIVE || screenWidth <= 0f || screenHeight <= 0f) return null
-        if (abs(screenWidth - width) <= width * TOLERANCE && abs(screenHeight - height) <= height * TOLERANCE) return null
-        return Placement(width, height, min(screenWidth / width, screenHeight / height))
+        if (screenWidth <= 0f || screenHeight <= 0f) return null
+        val design = designFor(screenWidth, screenHeight)
+        if (design.fit == Fit.NATIVE) return null
+        val w = design.width
+        val h = design.height
+        if (abs(screenWidth - w) <= w * TOLERANCE && abs(screenHeight - h) <= h * TOLERANCE) return null
+        return Placement(w, h, min(screenWidth / w, screenHeight / h))
+    }
+
+    /**
+     * This size or one of [alternates], whichever has the shape closest to a [screenWidth] x [screenHeight] screen,
+     * the first on a tie. Under `contain` the closest shape is also the one that leaves the least band area.
+     */
+    fun designFor(screenWidth: Float, screenHeight: Float): PackScreen {
+        if (alternates.isEmpty()) return this
+        val screenShape = screenWidth / screenHeight
+        return (listOf(this) + alternates).minBy { abs(ln((it.width / it.height) / screenShape)) }
     }
 
     companion object {
@@ -43,9 +73,20 @@ data class PackScreen(val width: Float, val height: Float, val fit: Fit = Fit.CO
         private const val MIN_SIDE = 100f
         private const val MAX_SIDE = 4000f
 
-        /** Reads a manifest's `screen`; anything missing or out of range falls back to [DEFAULT]'s value. */
-        fun parse(json: JSONObject?): PackScreen {
-            json ?: return DEFAULT
+        /**
+         * Reads a manifest's `screen`: one object, or a list of them (entries that aren't objects are skipped).
+         * Anything missing or out of range falls back to [DEFAULT]'s value; no usable entry gives [DEFAULT].
+         */
+        fun parse(json: Any?): PackScreen = when (json) {
+            is JSONObject -> parseOne(json)
+            is JSONArray -> {
+                val all = (0 until json.length()).mapNotNull { json.optJSONObject(it) }.map(::parseOne)
+                if (all.isEmpty()) DEFAULT else all.first().copy(alternates = all.drop(1))
+            }
+            else -> DEFAULT
+        }
+
+        private fun parseOne(json: JSONObject): PackScreen {
             fun side(key: String, fallback: Float): Float =
                 json.optDouble(key, Double.NaN).toFloat().takeIf { !it.isNaN() && it in MIN_SIDE..MAX_SIDE } ?: fallback
             val fit = when (json.optString("fit", "").lowercase()) {

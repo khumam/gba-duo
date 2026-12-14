@@ -182,7 +182,7 @@ data class PackManifest(
                 permissions = permissions,
                 gameScriptFile = gameScriptFile,
                 variants = variants,
-                screen = PackScreen.parse(root.optJSONObject("screen")),
+                screen = PackScreen.parse(root.opt("screen")),
             )
         }
 

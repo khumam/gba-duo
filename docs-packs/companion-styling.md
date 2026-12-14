@@ -177,6 +177,20 @@ take the pack's background colour. On a screen within 3% of the design size noth
   pack relies on them to adapt.
 - Older apps ignore `screen` and lay every pack out at the screen's size.
 
+A pack that lays out well at more than one shape can list several sizes. The app picks the one
+whose shape (width ÷ height) is closest to the screen's, the first one on a tie, then fits it as
+above. For example, the Thor's bottom screen plus a 4:3 one such as the Retroid Pocket Duo's:
+
+```json
+"screen": [
+  { "width": 538, "height": 468 },
+  { "width": 624, "height": 468 }
+]
+```
+
+- Each entry has its own `width`, `height` and `fit`.
+- Apps before this feature read only an object, so for them a list means the default 538 × 468.
+
 ### `@media`
 
 ```css
