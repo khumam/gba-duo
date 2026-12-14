@@ -1,5 +1,6 @@
 package com.khumam.gbaduo.companion
 
+import com.khumam.gbaduo.i18n.PackText
 import com.khumam.gbaduo.companion.style.CssParser
 import com.khumam.gbaduo.companion.style.CssValues
 import com.khumam.gbaduo.companion.style.CssWarning
@@ -181,7 +182,7 @@ object LayoutParser {
                 if (tabsArray.length() == 0) throw InvalidLayoutException("tabs needs at least one tab")
                 val tabs = (0 until tabsArray.length()).map { i ->
                     val tabObj = tabsArray.getJSONObject(i)
-                    TabEntry(tabObj.getString("title"), parseWidget(tabObj.getJSONObject("child"), warnings))
+                    TabEntry(PackText.translate(tabObj.getString("title")), parseWidget(tabObj.getJSONObject("child"), warnings))
                 }
                 Widget.Tabs(tabs, visibleIf)
             }
@@ -202,7 +203,7 @@ object LayoutParser {
             }
             "button" -> {
                 val label = if (obj.has("text")) {
-                    val text = obj.getString("text")
+                    val text = PackText.translate(obj.getString("text"))
                     Widget.Text(text, 14, "#FFFFFF", false, null, null, WidgetMeta(classes = setOf("label")))
                 } else {
                     null
@@ -215,7 +216,7 @@ object LayoutParser {
                 if (obj.has("bold")) legacy += "font-weight" to (if (obj.getBoolean("bold")) "700" else "normal")
                 if (obj.has("font")) legacy += "font-family" to "\"$ASSET_FONT_PREFIX${obj.getString("font")}\""
                 Widget.Text(
-                    text = obj.optString("text", ""),
+                    text = PackText.translate(obj.optString("text", "")),
                     size = obj.optInt("size", 14),
                     color = obj.optString("color", "#FFFFFF"),
                     bold = obj.optBoolean("bold", false),
@@ -248,7 +249,7 @@ object LayoutParser {
                 val submitWarnings = mutableListOf<String>()
                 val onSubmit = Actions.parse(JsonTree.convertValue(obj.opt("onSubmit")), submitWarnings)
                 submitWarnings.forEach { warnings += CssWarning("layout.json (input): onSubmit: $it") }
-                Widget.Input(state, obj.optString("placeholder", ""), obj.optInt("maxLength", 200).coerceAtLeast(1), onSubmit, visibleIf)
+                Widget.Input(state, PackText.translate(obj.optString("placeholder", "")), obj.optInt("maxLength", 200).coerceAtLeast(1), onSubmit, visibleIf)
             }
             "list" -> {
                 val templateObj = obj.optJSONObject("template")

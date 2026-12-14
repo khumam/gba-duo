@@ -22,6 +22,10 @@ import com.khumam.gbaduo.emu.ScaleSettings
 import com.khumam.gbaduo.emu.ShaderChoice
 import com.khumam.gbaduo.emu.ShaderPreset
 import com.khumam.gbaduo.emu.ShaderSettings
+import com.khumam.gbaduo.i18n.AppLanguage
+import com.khumam.gbaduo.i18n.Language
+import com.khumam.gbaduo.i18n.PackText
+import com.khumam.gbaduo.library.LibraryActivity
 import com.khumam.gbaduo.library.RomLibrary
 import com.khumam.gbaduo.player.AutoState
 import com.khumam.gbaduo.player.PixelMenuDialog
@@ -46,6 +50,7 @@ class SettingsActivity : PixelPage() {
     private lateinit var scaleSummary: TextView
     private lateinit var perfSummary: TextView
     private lateinit var companionSummary: TextView
+    private lateinit var languageSummary: TextView
 
     private val raListener: (RetroAchievements.State) -> Unit = { state ->
         raSummary.text = when (state) {
@@ -109,6 +114,8 @@ class SettingsActivity : PixelPage() {
             getString(R.string.pack_writes_title), getString(R.string.pack_writes_off)) { chooseWrites() }.second
 
         group(R.string.settings_group_more)
+        languageSummary = menuCard(R.drawable.ic_settings, Pixel.YELLOW,
+            getString(R.string.language_title), getString(R.string.language_summary)) { chooseLanguage() }.second
         raSummary = menuCard(R.drawable.ic_trophy, Pixel.MINT,
             getString(R.string.ra_title), getString(R.string.ra_logged_out)) {
             startActivity(Intent(this, RetroAchievementsActivity::class.java))
@@ -133,6 +140,7 @@ class SettingsActivity : PixelPage() {
         perfSummary.text = getString(R.string.shader_summary_current, PerfOverlaySettings.default(this).displayName)
         renderScale()
         companionSummary.text = getString(companionTitle(CompanionSettings.mode(this)))
+        languageSummary.text = getString(languageName(Language.get(this)))
         val artCount = Artwork.store(this).count()
         scrapingSummary.text = if (artCount == 0) getString(R.string.scraping_summary)
         else resources.getQuantityString(R.plurals.scraping_summary_count, artCount, artCount)
@@ -202,6 +210,26 @@ class SettingsActivity : PixelPage() {
         CompanionSettings.mode(this), { getString(R.string.picker_option_detail, getString(companionTitle(it)), getString(companionSummary(it))) }) {
         CompanionSettings.setMode(this, it)
         companionSummary.text = getString(companionTitle(it))
+    }
+
+    /**
+     * The language of the app and of companion pack texts. Screens already open keep their old texts, so the
+     * app goes back to the library to show every screen in the new language.
+     */
+    private fun chooseLanguage() = pick(R.string.language_title, AppLanguage.entries.toList(), Language.get(this),
+        { getString(languageName(it)) }) {
+        if (it == Language.get(this)) return@pick
+        Language.set(this, it)
+        Language.apply(this)
+        PackText.configure(this)
+        startActivity(Intent(this, LibraryActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        finish()
+    }
+
+    private fun languageName(language: AppLanguage) = when (language) {
+        AppLanguage.SYSTEM -> R.string.language_system
+        AppLanguage.ENGLISH -> R.string.language_english
+        AppLanguage.SPANISH -> R.string.language_spanish
     }
 
     private fun companionTitle(mode: CompanionMode) = when (mode) {
