@@ -19,7 +19,7 @@ import com.khumam.gbaduo.library.ui.PixelBoxDrawable
  * "X of Y unlocked" summary when a game starts, and connection notes. Same look as the
  * library: ink panel, yellow rim, hard shadow, Silkscreen label, Plex Mono text.
  */
-class AchievementPopups(private val container: FrameLayout) : RetroAchievements.GameListener {
+class AchievementPopups(private val container: FrameLayout, private val hardcoreRules: Boolean) : RetroAchievements.GameListener {
 
     private val context: Context = container.context
     private val queue = ArrayDeque<Popup>()
@@ -45,14 +45,25 @@ class AchievementPopups(private val container: FrameLayout) : RetroAchievements.
         showing = null
     }
 
-    override fun onGameLoaded(title: String?, total: Int, unlocked: Int, imageUrl: String?, error: String?) {
+    override fun onGameLoaded(title: String?, total: Int, unlocked: Int, imageUrl: String?, error: String?, hardcore: Boolean) {
         val label = context.getString(R.string.ra_title)
         when {
             error == RetroAchievements.ERROR_UNKNOWN_GAME ->
                 enqueue(Popup(label, context.getString(R.string.ra_unknown_game), null, 0, null, 5000))
             error != null -> enqueue(Popup(label, context.getString(R.string.ra_game_error, error), null, 0, null, 3500))
             total == 0 -> enqueue(Popup(label, title ?: "", context.getString(R.string.ra_no_achievements), 0, imageUrl, 3500))
-            else -> enqueue(Popup(label, title ?: "", context.getString(R.string.ra_game_summary, unlocked, total), 0, imageUrl, 3500))
+            else -> {
+                // The mode the unlocks count as; the hardcore rules can be on while they are still softcore.
+                val mode = context.getString(
+                    when {
+                        hardcore -> R.string.ra_mode_hardcore
+                        hardcoreRules -> R.string.ra_mode_rules_only
+                        else -> R.string.ra_mode_softcore
+                    },
+                )
+                val summary = context.getString(R.string.ra_game_summary, unlocked, total)
+                enqueue(Popup(label, title ?: "", "$summary\n$mode", 0, imageUrl, 3500))
+            }
         }
     }
 
@@ -60,6 +71,9 @@ class AchievementPopups(private val container: FrameLayout) : RetroAchievements.
         when (type) {
             RetroAchievements.EVENT_ACHIEVEMENT ->
                 enqueue(Popup(context.getString(R.string.ra_unlocked), title ?: "", description, points, badgeUrl, 5000))
+            RetroAchievements.EVENT_WARNING -> enqueue(
+                Popup(context.getString(R.string.ra_warning), title.orEmpty().removePrefix(AchievementList.EMULATOR_WARNING), description, 0, null, 5000),
+            )
             RetroAchievements.EVENT_GAME_COMPLETED ->
                 enqueue(Popup(context.getString(R.string.ra_mastered), title ?: "", null, 0, null, 5000))
             RetroAchievements.EVENT_DISCONNECTED ->

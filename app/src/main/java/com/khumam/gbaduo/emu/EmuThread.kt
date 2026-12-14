@@ -2,6 +2,7 @@ package com.khumam.gbaduo.emu
 
 import android.os.Process
 import android.util.Log
+import com.khumam.gbaduo.achievements.AchievementList
 import com.khumam.gbaduo.achievements.RetroAchievements
 import com.khumam.gbaduo.cheats.GameCheats
 import com.khumam.gbaduo.companion.CompanionSnapshot
@@ -32,6 +33,9 @@ class EmuThread(
 
     @Volatile private var running = false
     @Volatile var paused = false
+
+    /** The game left the foreground: it stops at once, without asking [PauseGate]. */
+    @Volatile var away = false
     @Volatile var ffMultiplier = 2
 
     /** Hardcore mode: no fast-forward, no save or load states, no writes to the game. Set before [start]. */
@@ -185,7 +189,7 @@ class EmuThread(
         loaded = loadCore()
         if (!loaded) return
         saveSeen = saveFile.length() to saveFile.lastModified()
-        RetroAchievements.gameStarted()
+        RetroAchievements.gameStarted(hardcore, File(saveFile.parentFile, AchievementList.FILE_NAME))
 
         gameView.setVideoSize(NativeCore.videoWidth(), NativeCore.videoHeight())
         gameView.frameBuffer = NativeCore.videoBuffer()
@@ -196,10 +200,11 @@ class EmuThread(
 
         var nextFrameAt = System.nanoTime()
         var audioPaused = false
+        val pauseGate = PauseGate(RetroAchievements::canPause)
         while (running) {
             enforceCheatLock()
             if (autoSaveRequested) writeAutoState()
-            if (paused) {
+            if (away || pauseGate.pauseNow(paused)) {
                 if (!audioPaused) {
                     audioPaused = true
                     audioOut.pause() // what is queued waits for the game instead of playing on after it stopped

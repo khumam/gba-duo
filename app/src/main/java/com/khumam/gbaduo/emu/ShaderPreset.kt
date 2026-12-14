@@ -4,6 +4,8 @@ package com.khumam.gbaduo.emu
  * A single-pass GLES2 shader preset loaded from `assets/<vertexAsset>` / `assets/<fragmentAsset>`.
  * Adapted from mGBA's own shader presets (third_party/mgba/res/shaders, MPL-2.0).
  * [uniforms] are applied once after linking; no runtime-configurable sliders in v1.
+ * [drawsAtScreenSize]: the shader lays its own pattern on screen pixels (it gets the picture's size as `outputSize`), so
+ * [GameView] must not draw it at a whole multiple and shrink it, which would smear the pattern unevenly.
  */
 enum class ShaderPreset(
     val id: String,
@@ -11,6 +13,7 @@ enum class ShaderPreset(
     val vertexAsset: String,
     val fragmentAsset: String,
     val uniforms: List<Pair<String, Float>>,
+    val drawsAtScreenSize: Boolean = false,
 ) {
     OFF(
         id = "off",
@@ -25,6 +28,7 @@ enum class ShaderPreset(
         vertexAsset = "shaders/common_vertex.glsl",
         fragmentAsset = "shaders/lcd/fragment.glsl",
         uniforms = listOf("boundBrightness" to 0.9f),
+        drawsAtScreenSize = true,
     ),
     SCANLINES(
         id = "scanlines",

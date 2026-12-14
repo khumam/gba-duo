@@ -82,7 +82,7 @@ layer's if that is not colour 0, else the bottom layer's, else the backdrop.
 ### Several layers (`layers`)
 
 A game whose map is separate grids (e.g. The Minish Cap, Golden Sun) returns `layers` instead of the
-single-grid fields above: `{ x, y, palette, layers = { bottom, ..., top } }` (one to three tables,
+single-grid fields above: `{ x, y, palette, layers = { bottom, ..., top } }` (one to four tables, `game.wideLayers` says how many this build takes; 3 before that field,
 bottom first). Each layer has its own grid, its own metatile table and its own tile data:
 
 | Layer field | Meaning |
@@ -220,8 +220,11 @@ A pack with the `memory-write` permission asks the player once, per game, whethe
 is kept for that version of the pack. A pack that does so should also offer a way to be asked again, on its own settings
 page, as with Wide and Ambient. The app handles the reserved action `writePermission` itself: the player is asked right
 then, whatever they answered before (a Yes also saves a restore point first). Every snapshot carries `_writePerm` (1 when
-allowed, else 0) and `_writePermLabel`: `ALLOWED`, `DENIED`, `NOT ASKED`, `OFF` (Settings or hardcore mode keep every pack
-from changing games; a tap then says so) or `N/A` (the pack has no `memory-write`).
+allowed, else 0) and `_writePermLabel`: `ALLOWED`, `DENIED`, `NOT ASKED`, `OFF` (Settings keeps every pack from changing
+games; a tap then says so) or `N/A` (the pack has no `memory-write`).
+
+In hardcore mode a pack with `memory-write` isn't loaded at all, neither `main.lua` nor `game.lua`; the companion screen
+says why. A pack without it works as usual.
 
 ```json
 {

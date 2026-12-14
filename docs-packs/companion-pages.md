@@ -348,6 +348,12 @@ local area = gfx.layers{
   Each picture pixel averages up to 2 x 2 samples of its block (clear where most samples are clear). A map in RAM is
   hashed into the key, so a changed map gives a new picture; tiles and palette given by address are not, so animated
   VRAM tiles don't redraw it: draw it while the game shows that area, not over a menu that reuses the BGs.
+- From app 1.0.7, a layer (or the call, as a default for every layer) can set `bpp = 8` for **256-colour tiles**
+  (64 bytes a tile, the palette index is the whole byte, so the map cell's palette-bank bits are ignored); the default
+  and the only depth before 1.0.7 is `bpp = 4`. Battle Network 4's field backgrounds are 8bpp. Any other depth is an
+  error (`bpp must be 4 or 8`); an older app ignores the field and draws the tiles as 16-colour ones, so a pack that
+  needs it asks once with `pcall(gfx.tilemap, { width = 8, height = 8, bpp = 7, palette = "", layers = { { tiles = "", map = "" } } })`:
+  the new app refuses (error), the old one answers.
 - From app 1.0.5, `tiles`, `palette` (and `map` for `gfx.tilemap`) can also be **Lua strings of the bytes**, for art a
   game keeps in a format the app doesn't read: unpack it in Lua (Mystery Dungeon's AT4PX portraits and its AT-packed
   480 x 320 world map, drawn as four 240 x 160 `gfx.tilemap` quarters), then draw it. A palette string is 32 bytes of

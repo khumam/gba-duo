@@ -9,7 +9,9 @@ import android.widget.Toast
 import android.view.ViewGroup
 import android.widget.TextView
 import com.khumam.gbaduo.R
+import com.khumam.gbaduo.achievements.AchievementList
 import com.khumam.gbaduo.achievements.HardcoreMode
+import com.khumam.gbaduo.achievements.RetroAchievements
 import com.khumam.gbaduo.emu.ColorCorrection
 import com.khumam.gbaduo.emu.ColorSettings
 import com.khumam.gbaduo.emu.ShaderChoice
@@ -29,8 +31,8 @@ import java.util.concurrent.Executors
 
 /**
  * Library > Game settings: options that belong to one game, kept in its `settings.json`.
- * The shader (Off follows the app-wide default), the color correction, the cover (its options are on the Cover page) and
- * loading a save; later options are one more row.
+ * The shader (Off follows the app-wide default), the color correction, the cover (its options are on the Cover page), its
+ * achievements as last played and loading a save; later options are one more row.
  */
 class GameSettingsActivity : PixelPage() {
 
@@ -40,6 +42,8 @@ class GameSettingsActivity : PixelPage() {
     private lateinit var coverSummary: TextView
     private lateinit var cheatsCard: View
     private lateinit var cheatsSummary: TextView
+    private lateinit var achievementsCard: View
+    private lateinit var achievementsSummary: TextView
     private var stopHardcoreObserver: (() -> Unit)? = null
     private val io = Executors.newSingleThreadExecutor()
 
@@ -72,6 +76,14 @@ class GameSettingsActivity : PixelPage() {
         cheatsSummary = cheatsText
         renderCheats(HardcoreMode.enabled(this))
 
+        RetroAchievements.init(this)   // whose list to show
+        val (achievements, achievementsText) = menuCard(R.drawable.ic_settings, Pixel.YELLOW, getString(R.string.achievements_title), "") {
+            startActivity(Intent(this, AchievementsActivity::class.java).putExtras(intent))
+        }
+        achievementsCard = achievements
+        achievementsSummary = achievementsText
+        renderAchievements()
+
         content.addView(label(getString(R.string.game_settings_patch)), spaced(24))
         menuCard(R.drawable.ic_folders, Pixel.YELLOW, getString(R.string.patch_apply), getString(R.string.patch_apply_desc)) { pickPatch() }
 
@@ -94,16 +106,37 @@ class GameSettingsActivity : PixelPage() {
     }
 
     private fun renderCheats(hardcore: Boolean) {
-        cheatsCard.isEnabled = !hardcore
-        cheatsCard.isClickable = !hardcore
-        cheatsCard.isFocusable = !hardcore
-        cheatsCard.alpha = if (hardcore) 0.65f else 1f
+        setCardOn(cheatsCard, !hardcore)
         cheatsSummary.setText(if (hardcore) R.string.cheats_hardcore else R.string.cheats_game_settings)
+    }
+
+    private fun setCardOn(card: View, on: Boolean) {
+        card.isEnabled = on
+        card.isClickable = on
+        card.isFocusable = on
+        card.alpha = if (on) 1f else 0.65f
+    }
+
+    /** What was recorded the last time this game was played, by the account in use now. */
+    private fun savedAchievements(): AchievementList? = intent.getStringExtra(EXTRA_GAME_DIR)?.let {
+        AchievementList.load(File(it, AchievementList.FILE_NAME), RetroAchievements.storedUsername)
+    }
+
+    private fun renderAchievements() {
+        val list = savedAchievements()
+        // A ROM with a notice has nothing to count, but the page still has something to say.
+        setCardOn(achievementsCard, list != null && (list.items.isNotEmpty() || list.notice != null))
+        achievementsSummary.text = when {
+            list == null -> getString(R.string.achievements_none)
+            list.items.isEmpty() -> list.notice?.title ?: getString(R.string.ra_no_achievements)
+            else -> getString(R.string.achievements_summary, list.unlocked, list.items.size, list.earnedPoints, list.points)
+        }
     }
 
     override fun onResume() {
         super.onResume()
         if (::settings.isInitialized) {
+            renderAchievements()   // the account may have changed
             renderCover()   // the Cover page may have changed the cover
             render()        // the Shader page may have changed this game's shader
         }

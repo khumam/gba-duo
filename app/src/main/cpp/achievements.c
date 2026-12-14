@@ -6,10 +6,12 @@
 // answers through RaNative.serverResponse(handle, ...). Memory reads go through the
 // loaded mGBA core, so doFrame/loadGame must run on the emulator thread.
 //
-// Softcore only for now: the server demotes hardcore unlocks until RetroAchievements
-// has validated GBADuo's User-Agent, and hardcore would also have to block loading states.
+// Kotlin chooses hardcore per game, as it starts (HardcoreMode.unlocksAsHardcore): off until
+// RetroAchievements has validated GBADuo's User-Agent. It is never switched while a game is
+// loaded, so RC_CLIENT_EVENT_RESET can't fire. The hardcore restrictions live in Kotlin.
 
 #include <jni.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <android/log.h>
@@ -30,7 +32,7 @@ static JavaVM* g_vm;
 static jclass g_bridge;               // RetroAchievements (callbacks)
 static jmethodID g_serverCall;        // (JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
 static jmethodID g_onLogin;           // (ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)V
-static jmethodID g_onGameLoad;        // (ILjava/lang/String;Ljava/lang/String;IIILjava/lang/String;)V
+static jmethodID g_onGameLoad;        // (ILjava/lang/String;Ljava/lang/String;IIILjava/lang/String;Z)V
 static jmethodID g_onEvent;           // (ILjava/lang/String;Ljava/lang/String;ILjava/lang/String;)V
 
 static rc_client_t* g_client;
@@ -43,7 +45,12 @@ enum {
     EVENT_SERVER_ERROR = 3,
     EVENT_DISCONNECTED = 4,
     EVENT_RECONNECTED = 5,
+    EVENT_WARNING = 6,
 };
+
+// The server's warnings ("Unknown Emulator", "Unsupported Game Version") arrive as achievements
+// with this id or above; rc_client.c keeps its own definition private.
+#define WARNING_ID 101000001u
 
 // ---- JNI plumbing ---------------------------------------------------------------
 
@@ -170,7 +177,8 @@ static void load_game_callback(int result, const char* error_message, rc_client_
     (*env)->CallStaticVoidMethod(env, g_bridge, g_onGameLoad, (jint) result, err, title,
                                  (jint) (game ? game->id : 0),
                                  (jint) summary.num_core_achievements,
-                                 (jint) summary.num_unlocked_achievements, imageUrl);
+                                 (jint) summary.num_unlocked_achievements, imageUrl,
+                                 (jboolean) rc_client_get_hardcore_enabled(client));
     clear_exception(env);
 }
 
@@ -192,6 +200,10 @@ static void send_event(int type, const char* title, const char* description, uin
 static void event_handler(const rc_client_event_t* event, rc_client_t* client) {
     switch (event->type) {
     case RC_CLIENT_EVENT_ACHIEVEMENT_TRIGGERED: {
+        if (event->achievement->id >= WARNING_ID) {
+            send_event(EVENT_WARNING, event->achievement->title, event->achievement->description, 0, NULL);
+            break;
+        }
         char badge[256] = {0};
         rc_client_achievement_get_image_url(event->achievement, RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED, badge, sizeof(badge));
         send_event(EVENT_ACHIEVEMENT, event->achievement->title, event->achievement->description,
@@ -251,7 +263,7 @@ RA_NATIVE(init)(JNIEnv* env, jobject thiz) {
     g_onLogin = (*env)->GetStaticMethodID(env, g_bridge, "onLogin",
         "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)V");
     g_onGameLoad = (*env)->GetStaticMethodID(env, g_bridge, "onGameLoad",
-        "(ILjava/lang/String;Ljava/lang/String;IIILjava/lang/String;)V");
+        "(ILjava/lang/String;Ljava/lang/String;IIILjava/lang/String;Z)V");
     g_onEvent = (*env)->GetStaticMethodID(env, g_bridge, "onEvent",
         "(ILjava/lang/String;Ljava/lang/String;ILjava/lang/String;)V");
     if (!g_serverCall || !g_onLogin || !g_onGameLoad || !g_onEvent) {
@@ -307,7 +319,7 @@ RA_NATIVE(logout)(JNIEnv* env, jobject thiz) {
 
 /** Identifies the loaded ROM by its RetroAchievements hash and starts a session. Emu thread. */
 JNIEXPORT jboolean JNICALL
-RA_NATIVE(loadGame)(JNIEnv* env, jobject thiz) {
+RA_NATIVE(loadGame)(JNIEnv* env, jobject thiz, jboolean hardcore) {
     struct mCore* core = gbaduo_active_core();
     size_t size = 0;
     const uint8_t* rom = gbaduo_rom(&size);
@@ -315,6 +327,8 @@ RA_NATIVE(loadGame)(JNIEnv* env, jobject thiz) {
         return JNI_FALSE;
     }
     g_console = console_for_core(core, rom, size);
+    rc_client_unload_game(g_client);  // the mode only changes with no game loaded
+    rc_client_set_hardcore_enabled(g_client, hardcore ? 1 : 0);
     rc_client_begin_identify_and_load_game(g_client, g_console, NULL, rom, size, load_game_callback, NULL);
     return JNI_TRUE;
 }
@@ -329,6 +343,55 @@ RA_NATIVE(unloadGame)(JNIEnv* env, jobject thiz) {
 JNIEXPORT void JNICALL
 RA_NATIVE(doFrame)(JNIEnv* env, jobject thiz) {
     if (g_client) rc_client_do_frame(g_client);
+}
+
+/** May the game pause now? rcheevos counts frames between pauses in hardcore. Emu thread. */
+JNIEXPORT jboolean JNICALL
+RA_NATIVE(canPause)(JNIEnv* env, jobject thiz) {
+    return !g_client || rc_client_can_pause(g_client, NULL) ? JNI_TRUE : JNI_FALSE;
+}
+
+/**
+ * The loaded game's core achievements in rcheevos' own order (what's left first, then unlocked), five
+ * strings each: title, description, points, "1" if unlocked in the session's mode (softcore and
+ * hardcore unlocks are separate, as in the game summary), measured progress. NULL with no game loaded.
+ * The strings belong to the game, so the caller must keep it from being unloaded meanwhile.
+ */
+JNIEXPORT jobjectArray JNICALL
+RA_NATIVE(achievements)(JNIEnv* env, jobject thiz) {
+    if (!g_client || !rc_client_is_game_loaded(g_client)) {
+        return NULL;
+    }
+    rc_client_achievement_list_t* list = rc_client_create_achievement_list(g_client,
+        RC_CLIENT_ACHIEVEMENT_CATEGORY_CORE, RC_CLIENT_ACHIEVEMENT_LIST_GROUPING_LOCK_STATE);
+    if (!list) {
+        return NULL;
+    }
+    const uint8_t mode = rc_client_get_hardcore_enabled(g_client) ?
+        RC_CLIENT_ACHIEVEMENT_UNLOCKED_HARDCORE : RC_CLIENT_ACHIEVEMENT_UNLOCKED_SOFTCORE;
+    jsize total = 0;
+    for (uint32_t i = 0; i < list->num_buckets; i++) {
+        total += (jsize) list->buckets[i].num_achievements;
+    }
+    jclass string = (*env)->FindClass(env, "java/lang/String");
+    jobjectArray out = string ? (*env)->NewObjectArray(env, total * 6, string, NULL) : NULL;
+    jsize at = 0;
+    for (uint32_t i = 0; out && i < list->num_buckets; i++) {
+        for (uint32_t j = 0; j < list->buckets[i].num_achievements; j++) {
+            const rc_client_achievement_t* a = list->buckets[i].achievements[j];
+            char points[12], id[12];
+            snprintf(points, sizeof(points), "%u", a->points);
+            snprintf(id, sizeof(id), "%u", a->id);
+            const char* fields[6] = { a->title, a->description, points, (a->unlocked & mode) ? "1" : "0", a->measured_progress, id };
+            for (int k = 0; k < 6; k++) {
+                jstring value = jstr(env, fields[k] ? fields[k] : "");
+                (*env)->SetObjectArrayElement(env, out, at++, value);
+                (*env)->DeleteLocalRef(env, value);
+            }
+        }
+    }
+    rc_client_destroy_achievement_list(list);
+    return out;
 }
 
 /** While paused (keeps the session alive, retries queued unlocks). */

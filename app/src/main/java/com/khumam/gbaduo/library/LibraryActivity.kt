@@ -106,6 +106,10 @@ class LibraryActivity : Activity() {
 
     /** Folder scans and ROM hashing are blocking SAF I/O; one background thread keeps them ordered. */
     private val io: ExecutorService = Executors.newSingleThreadExecutor()
+    /** A game's menus have their own thread, so the pack and settings buttons answer while [io] is still scanning. */
+    private val menuIo: ExecutorService = Executors.newSingleThreadExecutor()
+    /** The catalog check has its own too: a slow network must hold back neither the shelf nor its buttons. */
+    private val netIo: ExecutorService = Executors.newSingleThreadExecutor()
     private var refreshGeneration = 0
 
     /** The Thor's bottom screen (~538dp wide) and other narrow windows get a tighter layout. */
@@ -426,6 +430,8 @@ class LibraryActivity : Activity() {
         carousel.release()
         splitArtwork.shutdown()
         io.shutdownNow()
+        menuIo.shutdownNow()
+        netIo.shutdownNow()
         super.onDestroy()
     }
 
@@ -698,7 +704,7 @@ class LibraryActivity : Activity() {
     private fun checkPackUpdates() {
         val now = System.currentTimeMillis()
         if (!packUpdates.isStale(now)) return
-        background(work = {
+        background(netIo, work = {
             PackDownloader(UrlHttp(), packsDir, cacheDir).catalog()
         }) { result ->
             when (val fetched = result.getOrNull()) {
@@ -709,10 +715,10 @@ class LibraryActivity : Activity() {
         }
     }
 
-    /** Runs [work] on [io], then [onResult] on the main thread unless the activity has gone away. */
-    private fun <T> background(work: () -> T, onResult: (Result<T>) -> Unit) {
-        if (io.isShutdown) return
-        io.execute {
+    /** Runs [work] on [executor], then [onResult] on the main thread unless the activity has gone away. */
+    private fun <T> background(executor: ExecutorService = io, work: () -> T, onResult: (Result<T>) -> Unit) {
+        if (executor.isShutdown) return
+        executor.execute {
             val result = runCatching(work)
             runOnUiThread { if (!isDestroyed) onResult(result) }
         }
@@ -720,7 +726,8 @@ class LibraryActivity : Activity() {
 
     /** The second screen's display when the library is on the main one, else null (one screen, or the library is already on the second). */
     private fun shelfDisplayId(): Int? {
-        if ((display?.displayId ?: 0) != 0) return null
+        // Robolectric has no display for an activity context; a real activity always does.
+        if ((runCatching { display?.displayId }.getOrNull() ?: 0) != 0) return null
         return ScreenSetup.secondaryDisplayId(this)
     }
 
@@ -743,12 +750,15 @@ class LibraryActivity : Activity() {
     /** The Companion pack button: on two screens the controller moves to the carousel on the second one, else the dialog. */
     private fun openCompanionPacks(entry: RomEntry) {
         blink.removeCallbacks(shelfPost)
-        if (shelfDisplayId() != null) sendShelf(entry) else showCompanionMenu(entry)
+        // A second screen that is switched off would take the packs where nobody can see them: ask here instead.
+        val display = shelfDisplayId()
+        if (display != null && ScreenSetup.isOn(this, display)) sendShelf(entry) else showCompanionMenu(entry)
     }
 
     private fun sendShelf(entry: RomEntry) {
         val displayId = shelfDisplayId() ?: return
         background(
+            menuIo,
             work = { library.crc32(entry) ?: error("Could not read ${entry.fileName}") },
             onResult = { result ->
                 // The selection may have moved on while the checksum was read, or the library left (a game started):
@@ -766,13 +776,14 @@ class LibraryActivity : Activity() {
                         extras.setClass(this, CompanionShelfActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                         ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle(),
                     )
-                }
+                }.onFailure { Toast.makeText(this, getString(R.string.load_failed, entry.fileName), Toast.LENGTH_SHORT).show() }
             },
         )
     }
 
     private fun showCompanionMenu(entry: RomEntry) {
         background(
+            menuIo,
             work = {
                 // The game's folder is keyed by CRC; migrating here means an assignment made
                 // before the new save layout still shows (and is kept) in this menu.
@@ -791,6 +802,7 @@ class LibraryActivity : Activity() {
     /** Opens the game's settings page once its folder (keyed by ROM checksum) is known. */
     private fun openGameSettings(entry: RomEntry) {
         background(
+            menuIo,
             work = {
                 val crc = library.crc32(entry) ?: error("Could not read ${entry.fileName}")
                 val storage = GameStorage.forGame(filesDir, entry.platform, entry.title, entry.gameCode, crc)
@@ -822,7 +834,7 @@ class LibraryActivity : Activity() {
         labels += matches.map { pack ->
             val name = if (pack.id == assignedId) "✓ ${pack.name}" else pack.name
             when {
-                pack.canWriteMemory && hardcore -> "$name · ${getString(R.string.pack_read_only_hardcore)}"
+                HardcoreMode.blocks(pack, hardcore) -> "$name · ${getString(R.string.pack_blocked_hardcore)}"
                 pack.canWriteMemory -> "$name · ${getString(R.string.pack_modifies_game)}"
                 else -> name
             }
@@ -847,13 +859,26 @@ class LibraryActivity : Activity() {
                             REQUEST_WEB_PACK,
                         )
                     }
-                    else -> storage.packId = matches[which - 1].id
+                    else -> {
+                        assignPack(storage, matches[which - 1])
+                        Unit
+                    }
                 }
             }
         }
         // The same panel as the in-game menu; the pack in use (else "No pack") has the cursor first.
         val inUse = matches.indexOfFirst { it.id == assignedId } + 1
         PixelMenuDialog(this, getString(R.string.companion_pack), rows, focusIndex = inUse).show()
+    }
+
+    /** Gives the game [pack], unless hardcore blocks it (says so then, and returns false). */
+    private fun assignPack(storage: GameStorage, pack: PackManifest): Boolean {
+        if (HardcoreMode.blocks(pack, HardcoreMode.enabled(this))) {
+            Toast.makeText(this, R.string.pack_blocked_hardcore, Toast.LENGTH_LONG).show()
+            return false
+        }
+        storage.packId = pack.id
+        return true
     }
 
     private fun pickPackZip() {
@@ -871,7 +896,9 @@ class LibraryActivity : Activity() {
             val storage = pickPackFor
             pickPackFor = null
             val id = data?.getStringExtra(PackCatalogActivity.EXTRA_PACK_ID)
-            if (resultCode == RESULT_OK && id != null) storage?.packId = id
+            if (resultCode == RESULT_OK && id != null && storage != null) {
+                PackStore(packsDir).byId(id)?.let { assignPack(storage, it) }
+            }
         }
     }
 
@@ -889,8 +916,7 @@ class LibraryActivity : Activity() {
         tempZip.delete()
 
         result.onSuccess { manifest ->
-            storage?.packId = manifest.id
-            Toast.makeText(this, manifest.name, Toast.LENGTH_SHORT).show()
+            if (storage == null || assignPack(storage, manifest)) Toast.makeText(this, manifest.name, Toast.LENGTH_SHORT).show()
         }.onFailure { error ->
             Toast.makeText(this, getString(R.string.pack_import_failed, error.message), Toast.LENGTH_LONG).show()
         }

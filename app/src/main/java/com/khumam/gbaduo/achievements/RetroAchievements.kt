@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.khumam.gbaduo.BuildConfig
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -22,7 +23,9 @@ import java.util.concurrent.Executors
  * - Playing: [gameStarted] / [frame] / [paused] / [gameStopped] are called by EmuThread on
  *   the emu thread. While a game runs, server responses are queued and handed to rcheevos
  *   on that thread before the next frame, because processing them reads emulated memory.
- * - Softcore only for now (see achievements.c).
+ * - [achievements] is the running game's list; a copy is written beside its save as the game loads, on
+ *   each unlock and as it ends.
+ * - Softcore until RetroAchievements approves GBADuo (see [HardcoreMode.unlocksAsHardcore]).
  *
  * The `@JvmStatic` callbacks below are called from native code; their names and
  * signatures must match achievements.c.
@@ -40,6 +43,7 @@ object RetroAchievements {
     const val EVENT_SERVER_ERROR = 3
     const val EVENT_DISCONNECTED = 4
     const val EVENT_RECONNECTED = 5
+    const val EVENT_WARNING = 6
 
     sealed class State {
         object LoggedOut : State()
@@ -50,7 +54,8 @@ object RetroAchievements {
 
     /** What happened in the running game, for on-screen popups. Delivered on the main thread. */
     interface GameListener {
-        fun onGameLoaded(title: String?, total: Int, unlocked: Int, imageUrl: String?, error: String?)
+        /** [hardcore] is what the session really runs as, which is what unlocks count as. */
+        fun onGameLoaded(title: String?, total: Int, unlocked: Int, imageUrl: String?, error: String?, hardcore: Boolean)
         fun onEvent(type: Int, title: String?, description: String?, points: Int, badgeUrl: String?)
     }
 
@@ -70,6 +75,12 @@ object RetroAchievements {
     @Volatile private var gameActive = false
     private val pendingResponses = ConcurrentLinkedQueue<Triple<Long, ByteArray?, Int>>()
     private var lastIdleAt = 0L
+    private val disk: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "gbaduo-ra-disk") }
+    /** Held while the list is copied out of rc_client and while a game is unloaded: the copy reads the game's memory. */
+    private val gameLock = Any()
+    private var listFile: File? = null
+    /** The list changed (game loaded, achievement unlocked) and the copy on disk hasn't caught up. */
+    @Volatile private var listStale = false
 
     /** Safe to call often (every screen's onCreate). Logs back in with a stored token. */
     @Synchronized
@@ -106,7 +117,7 @@ object RetroAchievements {
 
     fun logout() {
         if (!initialized) return
-        RaNative.logout()
+        synchronized(gameLock) { RaNative.logout() }   // unloads the game
         prefs?.edit()?.remove(KEY_TOKEN)?.apply()
         setState(State.LoggedOut)
     }
@@ -119,12 +130,14 @@ object RetroAchievements {
     // ---- emu thread -----------------------------------------------------------------
 
     /** After the core has loaded the ROM. Starts a session only if you're logged in. */
-    fun gameStarted() {
+    fun gameStarted(hardcore: Boolean, listFile: File) {
         if (!initialized) return
         val s = state
         if (s !is State.LoggedIn && s !is State.LoggingIn) return
         gameActive = true
-        RaNative.loadGame()
+        this.listFile = listFile
+        listStale = false
+        synchronized(gameLock) { RaNative.loadGame(HardcoreMode.unlocksAsHardcore(hardcore)) }
     }
 
     /** After every emulated frame. */
@@ -132,12 +145,31 @@ object RetroAchievements {
         if (!gameActive) return
         deliverPending()
         RaNative.doFrame()
+        if (listStale) recordList()
     }
+
+    /** The running game's list, for the quick menu; null when RetroAchievements has no game loaded. Any thread. */
+    fun achievements(): AchievementList? {
+        if (!gameActive) return null
+        val user = storedUsername ?: return null
+        return AchievementList.fromNative(user, synchronized(gameLock) { RaNative.achievements() })
+    }
+
+    private fun recordList() {
+        listStale = false
+        val file = listFile ?: return
+        val list = achievements() ?: return
+        disk.execute { runCatching { list.save(file) }.onFailure { Log.w(TAG, "achievement list not saved: ${it.message}") } }
+    }
+
+    /** May the game pause now? Only a hardcore session ever says no, for a few frames. */
+    fun canPause(): Boolean = !gameActive || RaNative.canPause()
 
     /** While the game is paused; idles about once a second. */
     fun paused() {
         if (!gameActive) return
         deliverPending()
+        if (listStale) recordList()
         val now = System.currentTimeMillis()
         if (now - lastIdleAt >= 1000) {
             lastIdleAt = now
@@ -148,8 +180,9 @@ object RetroAchievements {
     /** Before the core unloads. */
     fun gameStopped() {
         if (!gameActive) return
+        recordList()   // with the latest progress
         gameActive = false
-        RaNative.unloadGame()
+        synchronized(gameLock) { RaNative.unloadGame() }
         deliverPending()
     }
 
@@ -204,18 +237,23 @@ object RetroAchievements {
     const val ERROR_UNKNOWN_GAME = "unknown_game"
 
     @JvmStatic
-    fun onGameLoad(result: Int, error: String?, title: String?, gameId: Int, total: Int, unlocked: Int, imageUrl: String?) {
+    fun onGameLoad(
+        result: Int, error: String?, title: String?, gameId: Int, total: Int, unlocked: Int, imageUrl: String?,
+        hardcore: Boolean,
+    ) {
+        if (result == 0) listStale = true
         main.post {
             gameListeners.forEach { it.onGameLoaded(title, total, unlocked, imageUrl, when (result) {
                 0 -> null
                 RC_NO_GAME_LOADED -> ERROR_UNKNOWN_GAME
                 else -> error ?: "Unknown error"
-            }) }
+            }, hardcore) }
         }
     }
 
     @JvmStatic
     fun onEvent(type: Int, title: String?, description: String?, points: Int, badgeUrl: String?) {
+        if (type == EVENT_ACHIEVEMENT) listStale = true
         main.post { gameListeners.forEach { it.onEvent(type, title, description, points, badgeUrl) } }
     }
 

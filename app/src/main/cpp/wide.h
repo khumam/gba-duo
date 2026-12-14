@@ -12,7 +12,7 @@
 #define WIDE_MAX_H 320
 #define WIDE_FRAME_W 240
 #define WIDE_FRAME_H 160
-#define WIDE_MAX_LAYERS 3
+#define WIDE_MAX_LAYERS 4
 #define WIDE_MAX_MARKERS 64
 
 /** What a margin marker stands for (also the colour it is drawn in). */
@@ -105,7 +105,7 @@ struct WideWorld {
     uint32_t palette;           /* 16 banks x 16 BGR555 */
     int hasBounds;              /* 1: the map is this rectangle of world pixels (x0, y0 inclusive, x1, y1 exclusive) whatever the grids hold: the picture stops scrolling at its edge (see wide_clamp_frame) */
     int32_t bx0, by0, bx1, by1;
-    int layerCount;             /* 0: the single grid above; 1..3: [layers] instead, bottom first (the rest above is ignored) */
+    int layerCount;             /* 0: the single grid above; 1..4: [layers] instead, bottom first (the rest above is ignored) */
     struct WideLayer layers[WIDE_MAX_LAYERS]; /* the top layer wins where its pixel is not colour 0; outside the grids it is black */
     struct WideOverlay seamMask; /* screen overlay excluded only from the seam check */
     struct WideOverlay overlay; /* painted over the margins' ground, under the markers */

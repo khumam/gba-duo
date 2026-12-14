@@ -48,8 +48,8 @@ import java.util.concurrent.Executors
 
 /**
  * The second screen while the library is up. By default it shows the clock ([CompanionClockView]); the Companion pack
- * button brings up the packs for the selected game as a carousel: packs on the device, packs on the web, and a last
- * card to import one from a file. A applies the focused card straight away. B goes back to the clock, and so does
+ * button brings up the packs for the selected game as a carousel: no pack at all, packs on the device, packs on the web,
+ * and a last card to import one from a file. A applies the focused card straight away. B goes back to the clock, and so does
  * leaving the library for settings; a game starting closes the screen.
  */
 class CompanionShelfActivity : PixelPage() {
@@ -71,6 +71,8 @@ class CompanionShelfActivity : PixelPage() {
     private lateinit var detailBody: TextView
     private lateinit var detailScroll: ScrollView
     private var detailShown: CompanionCard? = null
+    /** Set when the player picks "no pack": the next row drawn keeps the cursor on it. */
+    private var pickedNoPack = false
     /** The cards on screen, to show a download on the right one, and the downloads or imports under way. */
     private val cardViews = mutableMapOf<CompanionCard, View>()
     private val busy = mutableSetOf<String>()
@@ -335,7 +337,7 @@ class CompanionShelfActivity : PixelPage() {
 
     /** The strip's line: how many packs and how fresh the list is, or that the web could not be reached. */
     private fun showStatus(cards: List<CompanionCard>, info: CatalogInfo) {
-        packCount = cards.count { it !is CompanionCard.Import }
+        packCount = cards.count { it is CompanionCard.Installed || it is CompanionCard.Web }
         if (info.offline) {
             val text = getString(if (info.updatedAt != null) R.string.shelf_status_offline_saved else R.string.shelf_status_offline_none)
             setStatus(text.uppercase(), Pixel.PINK, loading = false)
@@ -383,7 +385,11 @@ class CompanionShelfActivity : PixelPage() {
     }
 
     private fun render(cards: List<CompanionCard>, focus: Boolean) {
-        val targetCard = cards.firstOrNull { it is CompanionCard.Installed && it.assigned } ?: cards.firstOrNull()
+        // The pack in use has the cursor, else the first pack; "no pack" only straight after it was picked.
+        val targetCard = cards.firstOrNull { it is CompanionCard.Installed && it.assigned }
+            ?: cards.firstOrNull { it is CompanionCard.NoPack && pickedNoPack }
+            ?: cards.firstOrNull { it !is CompanionCard.NoPack }
+        pickedNoPack = false
         if (cards == shown) {
             syncBusyCovers()
             if (focus) targetCard?.let { cardViews[it] }?.let(::focusFirst)
@@ -402,12 +408,14 @@ class CompanionShelfActivity : PixelPage() {
     }
 
     private fun overviewOf(card: CompanionCard): String? = when (card) {
+        is CompanionCard.NoPack -> null
         is CompanionCard.Installed -> card.overview
         is CompanionCard.Web -> card.overview
         CompanionCard.Import -> null
     }
 
     private fun nameOf(card: CompanionCard): String = when (card) {
+        is CompanionCard.NoPack -> getString(R.string.no_companion_pack)
         is CompanionCard.Installed -> card.pack.name
         is CompanionCard.Web -> card.pack.title
         CompanionCard.Import -> getString(R.string.shelf_import)
@@ -455,7 +463,8 @@ class CompanionShelfActivity : PixelPage() {
             setTextColor(Pixel.ON_INK_SOFT)
         }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         overviewOf(card)?.let { addOverview(picture, it) }
-        if (card is CompanionCard.Installed && card.assigned) picture.addView(inUseLabel(), FrameLayout.LayoutParams(
+        val inUse = card is CompanionCard.Installed && card.assigned || card is CompanionCard.NoPack && card.inUse
+        if (inUse) picture.addView(inUseLabel(), FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START,
         ).apply { setMargins(dp(8), dp(8), 0, 0) })
         return picture
@@ -587,6 +596,10 @@ class CompanionShelfActivity : PixelPage() {
         val badges = mutableListOf<String>()
         var body = ""
         when (card) {
+            is CompanionCard.NoPack -> {
+                body = getString(R.string.shelf_no_pack_hint)
+                if (card.inUse) badges += getString(R.string.shelf_active)
+            }
             is CompanionCard.Installed -> {
                 facts += card.pack.author
                 facts += "v${card.pack.version}"
@@ -643,11 +656,11 @@ class CompanionShelfActivity : PixelPage() {
         val region = when (card) {
             is CompanionCard.Installed -> if (card.otherRegion) card.pack.allGameCodes to card.pack.canWriteMemory else null
             is CompanionCard.Web -> if (card.otherRegion) card.pack.games.map { it.gameCode } to card.pack.canModifyGame else null
-            CompanionCard.Import -> null
+            is CompanionCard.NoPack, CompanionCard.Import -> null
         }
         if (region == null) return applyConfirmed(card)
         // Same checks as applyConfirmed makes, before the warning: no point warning about a pack that won't be used.
-        if (region.second && HardcoreMode.enabled(this)) return toast(getString(R.string.pack_read_only_hardcore))
+        if (region.second && HardcoreMode.enabled(this)) return toast(getString(R.string.pack_blocked_hardcore))
         val message = getString(R.string.pack_region_message, region.first.joinToString(", "), gameCode) +
             if (region.second) getString(R.string.pack_region_message_writes) else ""
         AlertDialog.Builder(this)
@@ -661,12 +674,16 @@ class CompanionShelfActivity : PixelPage() {
     private fun applyConfirmed(card: CompanionCard) {
         val game = storage ?: return
         when (card) {
+            is CompanionCard.NoPack -> {
+                pickedNoPack = true
+                assign(game, null)
+            }
             is CompanionCard.Installed -> {
-                if (card.pack.canWriteMemory && HardcoreMode.enabled(this)) return toast(getString(R.string.pack_read_only_hardcore))
+                if (card.pack.canWriteMemory && HardcoreMode.enabled(this)) return toast(getString(R.string.pack_blocked_hardcore))
                 assign(game, source.resolve(card))
             }
             is CompanionCard.Web -> {
-                if (card.pack.canModifyGame && HardcoreMode.enabled(this)) return toast(getString(R.string.pack_read_only_hardcore))
+                if (card.pack.canModifyGame && HardcoreMode.enabled(this)) return toast(getString(R.string.pack_blocked_hardcore))
                 val key = busyKey(card) ?: return
                 // Already downloading (for this game or another one the pack covers): this game just joins the wait.
                 val first = synchronized(waiting) {
@@ -691,7 +708,9 @@ class CompanionShelfActivity : PixelPage() {
         }
     }
 
-    private fun assign(game: GameStorage, packId: String) {
+    private fun assign(game: GameStorage, packId: String?) {
+        // The newest choice wins: a download still running for this game no longer gives it its pack.
+        synchronized(waiting) { waiting.values.forEach { games -> games.removeAll { it.dir == game.dir } } }
         game.packId = packId
         reload(game, focus = true)
     }

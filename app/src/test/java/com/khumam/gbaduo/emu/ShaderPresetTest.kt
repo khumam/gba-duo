@@ -18,6 +18,12 @@ class ShaderPresetTest {
     }
 
     @Test
+    fun onlyTheLcdGridIsDrawnAtScreenSize() {
+        // Prescaled and shrunk, its lines would come out with uneven widths.
+        assertEquals(listOf(ShaderPreset.LCD), ShaderPreset.entries.filter { it.drawsAtScreenSize })
+    }
+
+    @Test
     fun nextCyclesThroughAllPresetsAndWrapsAround() {
         var preset = ShaderPreset.OFF
         val seen = mutableListOf(preset)

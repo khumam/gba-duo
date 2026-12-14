@@ -1259,6 +1259,62 @@ static void tilemap_layers_and_scale(void) {
     free(r);
 }
 
+/* gfx.tilemap layers with bpp = 8: 64-byte tiles, a palette index a pixel (Battle Network 4's areas), palette bank bits ignored. */
+static void tilemap_layers_8bpp(void) {
+    fake_reset(GBADUO_BUS_GBA);
+    /* Tile 1: row r, column c holds colour index 0x10 * (c + 1) + r (indices above 15), so a 4bpp read would be wrong.
+       Colour n = n (BGR555), colour 0xB3 = 0x7C00 (blue). */
+    load("local t = string.rep('\\0', 64)\n"
+         "for r = 0, 7 do for c = 0, 7 do t = t .. string.char(0x10 * (c + 1) + r) end end\n"
+         "t = t .. string.rep(string.char(0xB3), 64)\n"
+         "local p = ''\n"
+         "for i = 0, 255 do p = p .. string.pack('<I2', i == 0xB3 and 0x7C00 or i) end\n"
+         "local m = string.pack('<I2I2I2I2', 1, 1 | 0x400 | 0x3000, 1 | 0x800, 2)\n"
+         "function update() return {\n"
+         "  a = gfx.tilemap{ width = 32, height = 8, stride = 4, palette = p, opaque = true, bpp = 8,\n"
+         "    layers = { { tiles = t, map = m } } },\n"
+         "  b = gfx.tilemap{ width = 32, height = 8, stride = 4, palette = p, opaque = true,\n"
+         "    layers = { { tiles = t, map = m, bpp = 8 } } },\n"
+         "  c = gfx.tilemap{ width = 8, height = 8, stride = 4, palette = p, opaque = true, bpp = 4,\n"
+         "    layers = { { tiles = t, map = m } } } } end");
+    char* r = gbaduo_script_tick();
+    CHECK(json_has(r, "gfx:"));
+    char ka[32] = {0}, kb[32] = {0}, kc[32] = {0};
+    if (r && strstr(r, "\"a\"")) sscanf(strstr(strstr(r, "\"a\""), "gfx:"), "%12[^\"]", ka);
+    if (r && strstr(r, "\"b\"")) sscanf(strstr(strstr(r, "\"b\""), "gfx:"), "%12[^\"]", kb);
+    if (r && strstr(r, "\"c\"")) sscanf(strstr(strstr(r, "\"c\""), "gfx:"), "%12[^\"]", kc);
+    free(r);
+    int w = 0, h = 0;
+    uint32_t* px = gbaduo_script_image(ka, &w, &h);
+    CHECK(px != NULL && w == 32 && h == 8);
+    if (px) {
+        CHECK(px[0] == argb(0x10 + 0));              /* tile 1, column 0 row 0 */
+        CHECK(px[2 * 32 + 5] == argb(0x60 + 2));     /* column 5 row 2: indices above 15 */
+        CHECK(px[7 * 32 + 7] == argb(0x80 + 7));
+        CHECK(px[8 + 0] == argb(0x80 + 0));          /* h-flip (bank bits 12-13 set: ignored) */
+        CHECK(px[16 + 0] == argb(0x10 + 7));         /* v-flip: row 0 shows row 7 */
+        CHECK(px[24 + 3] == argb(0x7C00));           /* tile 2: index 0xB3 */
+        free(px);
+    }
+    px = gbaduo_script_image(kb, &w, &h);            /* the layer's own bpp: the same picture */
+    CHECK(px != NULL && w == 32 && h == 8 && px[2 * 32 + 5] == argb(0x60 + 2));
+    free(px);
+    px = gbaduo_script_image(kc, &w, &h);            /* 4bpp: another picture under another key */
+    CHECK(px != NULL && w == 8 && h == 8 && strcmp(ka, kc) != 0 && px[2 * 8 + 5] != argb(0x60 + 2));
+    free(px);
+    /* Any other depth is an error. */
+    load("function update() return { k = gfx.tilemap{ width = 8, height = 8, palette = 0, bpp = 7,\n"
+         "  layers = { { tiles = 0, map = 0 } } } } end");
+    r = gbaduo_script_tick();
+    CHECK(r == NULL && strstr(gbaduo_script_last_error(), "gfx.tilemap") != NULL);
+    free(r);
+    load("function update() return { k = gfx.tilemap{ width = 8, height = 8, palette = 0,\n"
+         "  layers = { { tiles = 0, map = 0, bpp = 16 } } } } end");
+    r = gbaduo_script_tick();
+    CHECK(r == NULL && strstr(gbaduo_script_last_error(), "gfx.tilemap") != NULL);
+    free(r);
+}
+
 static void companion_confirmation_is_a_one_shot(void) {
     fake_reset(GBADUO_BUS_GBA);
     load("function update() return { ok = input.confirm() } end\n"
@@ -1316,6 +1372,7 @@ int main(void) {
     sprite_takes_tiles_and_palette_strings();
     tilemap_takes_strings();
     tilemap_layers_and_scale();
+    tilemap_layers_8bpp();
     sprite_rejects_bad_parts();
     layers_renders_the_live_map();
     layers_rejects_bad_arguments();

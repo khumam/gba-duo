@@ -273,6 +273,7 @@ class GameView(context: Context, attrs: AttributeSet? = null) : GLSurfaceView(co
         private var texture = 0
         private var positionHandle = 0
         private var texSizeHandle = -1
+        private var outputSizeHandle = -1
         private var colorModeHandle = -1
         private var ambientHandle = -1
         private var lookHandle = -1
@@ -608,13 +609,14 @@ class GameView(context: Context, attrs: AttributeSet? = null) : GLSurfaceView(co
         /** The game picture, [size] big, with its corner at ([x], [y]) of framebuffer [fbo] (0: the screen). */
         private fun drawPicture(fbo: Int, x: Int, y: Int, size: ViewportSize, videoWidth: Int, videoHeight: Int) {
             // The library chain already drew the picture at the viewport's size: show it 1:1, no whole-number prescale.
-            val sharp = !chainActive && !integerScale && prescaleReady && !ScreenFit.isWholeNumber(size, videoWidth, videoHeight)
+            val sharp = !chainActive && !integerScale && prescaleReady && activeShader?.drawsAtScreenSize != true &&
+                !ScreenFit.isWholeNumber(size, videoWidth, videoHeight)
             if (sharp && drawPrescaled(fbo, size, x, y, videoWidth, videoHeight)) return
 
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
             GLES20.glViewport(x, y, size.width, size.height)
             if (chainActive) GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, chainTexture)
-            drawGame(videoWidth, videoHeight)
+            drawGame(videoWidth, videoHeight, size.width, size.height)
             if (chainActive) GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
         }
 
@@ -648,8 +650,8 @@ class GameView(context: Context, attrs: AttributeSet? = null) : GLSurfaceView(co
             drawQuad(tiltPositionHandle)
         }
 
-        /** The chosen shader over the whole viewport; the game texture must be bound. */
-        private fun drawGame(videoWidth: Int, videoHeight: Int) {
+        /** The chosen shader over the whole viewport, [width] by [height] pixels; the game texture must be bound. */
+        private fun drawGame(videoWidth: Int, videoHeight: Int, width: Int, height: Int) {
             GLES20.glUseProgram(program)
             if (colorModeHandle >= 0) {
                 GLES20.glUniform1f(colorModeHandle, colorMode)
@@ -667,6 +669,9 @@ class GameView(context: Context, attrs: AttributeSet? = null) : GLSurfaceView(co
             }
             if (texSizeHandle >= 0) {
                 GLES20.glUniform2f(texSizeHandle, videoWidth.toFloat(), videoHeight.toFloat())
+            }
+            if (outputSizeHandle >= 0) {
+                GLES20.glUniform2f(outputSizeHandle, width.toFloat(), height.toFloat())
             }
             drawQuad(positionHandle)
         }
@@ -686,7 +691,7 @@ class GameView(context: Context, attrs: AttributeSet? = null) : GLSurfaceView(co
 
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, prescaleFbo)
             GLES20.glViewport(0, 0, width, height)
-            drawGame(videoWidth, videoHeight)
+            drawGame(videoWidth, videoHeight, width, height)
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
 
             GLES20.glViewport(x, y, size.width, size.height)
@@ -980,6 +985,7 @@ class GameView(context: Context, attrs: AttributeSet? = null) : GLSurfaceView(co
             GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "tex"), 0)
             // Set per frame in onDrawFrame, since the video size depends on the loaded game.
             texSizeHandle = GLES20.glGetUniformLocation(program, "texSize")
+            outputSizeHandle = GLES20.glGetUniformLocation(program, "outputSize")
             colorModeHandle = GLES20.glGetUniformLocation(program, "ccMode")
             ambientHandle = GLES20.glGetUniformLocation(program, "ccAmbient")
             viewHandle = GLES20.glGetUniformLocation(program, "ccView")

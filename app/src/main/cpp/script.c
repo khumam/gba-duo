@@ -710,15 +710,17 @@ static const char* tilemap_bytes_arg(lua_State* L, size_t* len, uint32_t* addr) 
 }
 
 /*
- * gfx.tilemap{ layers = { {tiles, map, palette, stride, opaque, x, y}, ... }, x, y, width, height, scale, palette,
- *              stride, opaque } -> "gfx:..." key.
+ * gfx.tilemap{ layers = { {tiles, map, palette, stride, opaque, x, y, bpp}, ... }, x, y, width, height, scale, palette,
+ *              stride, opaque, bpp } -> "gfx:..." key.
  *
  * Several background layers composed into one picture, bottom first (the top-most layer with a pixel wins), and
  * shrunk by [scale] (1-8, each picture pixel averages 2 x 2 samples of its scale x scale block): a whole area as a map,
  * e.g. Battle Network's areas (u16 tile entries for up to three BGs in EWRAM, tiles in VRAM, the BG palette).
  * [width] x [height] are map pixels (multiples of 8, up to 4096) from map cell ([x], [y]); the picture is
  * width/scale x height/scale, at most 512 x 512. A layer's fields default to the call's (palette, stride; the
- * bottom layer's opaque); a layer's own x / y shift its cells. Tiles, map and palette are addresses or byte strings.
+ * bottom layer's opaque); a layer's own x / y shift its cells. [bpp] 8 (a layer's own or the call's; default 4; anything
+ * else is an error) reads 64-byte tiles of one palette index a pixel (the GBA's 256-colour backgrounds, e.g. Battle Network 4's
+ * areas), the palette is then 256 colours from [palette] and a cell's bits 12-15 are ignored. Tiles, map and palette are addresses or byte strings.
  * A map outside the ROM (RAM) is hashed into the key, so a changed map gives a new picture and an unchanged one
  * costs a hash. Tiles and palette given by address are not: the picture keeps the tiles it was first drawn with
  * (animated VRAM tiles don't redraw it), so draw it while the game shows that area (not over a menu).
@@ -733,7 +735,7 @@ struct TmLayer {
     const char* tilesStr; size_t tilesLen; uint32_t tilesAddr;
     const char* mapStr; size_t mapLen; uint32_t mapAddr;
     const char* palStr; size_t palLen; uint32_t palAddr;
-    int32_t stride, x, y, opaque;
+    int32_t stride, x, y, opaque, bpp;   /* bpp 4 (32-byte tiles, palette bank per cell) or 8 (64-byte tiles, 256 colours) */
     uint8_t* tiles; size_t tileSize;   /* filled before drawing */
     uint8_t* map; size_t mapSize;
     uint16_t pal[16][16];
@@ -772,7 +774,9 @@ static int tilemap_layers(lua_State* L) {
     lua_Integer stride0 = lua_isnil(L, -1) ? 32 : luaL_checkinteger(L, -1);
     lua_getfield(L, 1, "opaque");
     bool opaque0 = lua_toboolean(L, -1);
-    lua_pop(L, 7);
+    lua_getfield(L, 1, "bpp");
+    lua_Integer bpp0 = lua_isnil(L, -1) ? 4 : luaL_checkinteger(L, -1);
+    lua_pop(L, 8);
     if (width <= 0 || height <= 0 || width % 8 != 0 || height % 8 != 0 ||
         width > TILEMAP_LAYERS_MAX_SOURCE || height > TILEMAP_LAYERS_MAX_SOURCE) {
         return luaL_error(L, "gfx.tilemap: width/height must be multiples of 8, at most %d", TILEMAP_LAYERS_MAX_SOURCE);
@@ -831,6 +835,12 @@ static int tilemap_layers(lua_State* L) {
         lua_getfield(L, t, "opaque");
         ly->opaque = lua_isnil(L, -1) ? (i == 0 && opaque0) : lua_toboolean(L, -1);
         lua_pop(L, 1);
+        lua_getfield(L, t, "bpp");
+        ly->bpp = (int32_t) (lua_isnil(L, -1) ? bpp0 : luaL_checkinteger(L, -1));
+        lua_pop(L, 1);
+        if (ly->bpp != 4 && ly->bpp != 8) {
+            return luaL_error(L, "gfx.tilemap: layer %d bpp must be 4 or 8", i + 1);
+        }
         if (ly->stride < 1 || ly->stride > TILEMAP_MAX_STRIDE) {
             return luaL_error(L, "gfx.tilemap: layer %d stride must be 1 to %d", i + 1, TILEMAP_MAX_STRIDE);
         }
@@ -854,7 +864,7 @@ static int tilemap_layers(lua_State* L) {
     bool core = gbaduo_bus_platform() != GBADUO_BUS_NONE;
     for (int i = 0; i < count; i++) {
         struct TmLayer* ly = &layers[i];
-        int32_t meta[4] = {ly->stride, ly->x, ly->y, ly->opaque};
+        int32_t meta[5] = {ly->stride, ly->x, ly->y, ly->opaque, ly->bpp};
         key = hash_bytes(key, meta, sizeof(meta));
         long mapRowsL = (long) y0 + ly->y + cellsH;
         size_t mapRows = mapRowsL > 0 ? (size_t) mapRowsL : 0;
@@ -892,7 +902,7 @@ static int tilemap_layers(lua_State* L) {
     bool oom = false;
     for (int i = 0; i < count && !oom; i++) {
         struct TmLayer* ly = &layers[i];
-        ly->tileSize = ly->tilesStr ? ly->tilesLen : 1024 * 32;
+        ly->tileSize = ly->tilesStr ? ly->tilesLen : (size_t) 1024 * (ly->bpp == 8 ? 64 : 32);
         ly->tiles = malloc(ly->tileSize ? ly->tileSize : 1);
         long needRows = (long) y0 + ly->y + cellsH;
         size_t need = (needRows > 0 ? (size_t) needRows : 0) * (size_t) ly->stride * 2;
@@ -949,10 +959,19 @@ static int tilemap_layers(lua_State* L) {
                         uint16_t e = (uint16_t) (ly->map[cell] | ly->map[cell + 1] << 8);
                         int tx = (e >> 10) & 1 ? 7 - (px & 7) : (px & 7);
                         int ty = (e >> 11) & 1 ? 7 - (py & 7) : (py & 7);
-                        size_t at = (size_t) (e & 0x3FF) * 32 + (size_t) ty * 4 + (size_t) (tx >> 1);
-                        int index = at < ly->tileSize ? (ly->tiles[at] >> ((tx & 1) * 4)) & 0xF : 0;
-                        if (index == 0 && !ly->opaque) continue;
-                        uint16_t c = ly->pal[(e >> 12) & 0xF][index];
+                        int index;
+                        uint16_t c;
+                        if (ly->bpp == 8) {   /* 256 colours: one byte a pixel, no palette bank */
+                            size_t at = (size_t) (e & 0x3FF) * 64 + (size_t) ty * 8 + (size_t) tx;
+                            index = at < ly->tileSize ? ly->tiles[at] : 0;
+                            if (index == 0 && !ly->opaque) continue;
+                            c = ly->pal[index >> 4][index & 0xF];
+                        } else {
+                            size_t at = (size_t) (e & 0x3FF) * 32 + (size_t) ty * 4 + (size_t) (tx >> 1);
+                            index = at < ly->tileSize ? (ly->tiles[at] >> ((tx & 1) * 4)) & 0xF : 0;
+                            if (index == 0 && !ly->opaque) continue;
+                            c = ly->pal[(e >> 12) & 0xF][index];
+                        }
                         r += (c & 0x1F); g += (c >> 5) & 0x1F; b += (c >> 10) & 0x1F; n++;
                         break;
                     }
@@ -1679,6 +1698,7 @@ static void push_header_text(lua_State* L, uint32_t address, int n) {
  *   crc32    the whole ROM's CRC32 (a patched ROM has its own)
  *   platform "gba", "gbc" or "gb"; "" with no game
  *   wideTileGrid true when wide() accepts direct 4bpp tile grids
+ *   wideLayers   how many layers wide() may return (absent before this field: 3)
  *   variant  id of the manifest's `match.variants` entry the app picked for this ROM; nil when none fits
  */
 /* The manifest variant the app picked for the running ROM ("" = none); see gbaduo_script_set_variant. */
@@ -1702,9 +1722,11 @@ static void register_game(lua_State* L) {
     gbaduo_bus_game_code(code);
     int platform = gbaduo_bus_platform();
 
-    lua_createtable(L, 0, 7);
+    lua_createtable(L, 0, 8);
     lua_pushboolean(L, 1);
     lua_setfield(L, -2, "wideTileGrid");
+    lua_pushinteger(L, WIDE_MAX_LAYERS);
+    lua_setfield(L, -2, "wideLayers");
     lua_pushstring(L, code);
     lua_setfield(L, -2, "code");
     if (platform == GBADUO_BUS_GBA) {
@@ -2060,14 +2082,14 @@ static bool read_layers(lua_State* L, struct WideWorld* w) {
     lua_Integer v;
     int n = (int) lua_rawlen(L, -1);
     if (n < 1 || n > WIDE_MAX_LAYERS) {
-        set_error("field 'layers' needs 1 to 3 tables");
+        set_error("field 'layers' needs 1 to 4 tables");
         return false;
     }
     for (int i = 0; i < n; i++) {
         lua_rawgeti(L, -1, i + 1);
         if (!lua_istable(L, -1)) {
             lua_pop(L, 1);
-            set_error("field 'layers' needs 1 to 3 tables");
+            set_error("field 'layers' needs 1 to 4 tables");
             return false;
         }
         struct WideLayer* l = &w->layers[i];

@@ -70,6 +70,7 @@
             android:screenOrientation="landscape" />
         <activity android:name=".settings.GameSettingsActivity" android:exported="false" />
         <activity android:name=".settings.CheatsActivity" android:exported="false" />
+        <activity android:name=".settings.AchievementsActivity" android:exported="false" />
         <activity android:name=".settings.CoverActivity" android:exported="false" />
         <activity android:name=".settings.ScrapingActivity" android:exported="false" />
         <activity android:name=".settings.ProvidersActivity" android:exported="false" />

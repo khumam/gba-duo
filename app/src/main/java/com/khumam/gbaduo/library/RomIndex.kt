@@ -11,7 +11,7 @@ import java.util.zip.CRC32
  * change, so the library opens a ROM only when it is new or changed. Pure, no Android deps.
  *
  * The parsed file is held in memory and shared by every [RomIndex] on the same file,
- * so lookups never re-read the JSON. Header puts are buffered until [save].
+ * so lookups never re-read the JSON. Header and "no ROM" puts are buffered until [save].
  */
 class RomIndex(private val file: File) {
 
@@ -59,6 +59,17 @@ class RomIndex(private val file: File) {
         dirtyPaths += path
     }
 
+    /** True when the file, unchanged since, was read through and held no ROM: an archive not worth opening again. */
+    fun holdsNoRom(key: String, size: Long, lastModified: Long): Boolean = synchronized(lock) {
+        current(key, size, lastModified)?.optInt("noRom") == NO_ROM_VERSION
+    }
+
+    /** Buffered: call [save] after a batch. */
+    fun putNoRom(key: String, size: Long, lastModified: Long) = synchronized(lock) {
+        entryFor(key, size, lastModified).put("noRom", NO_ROM_VERSION)
+        dirtyPaths += path
+    }
+
     /** Drops entries whose key isn't in [keep] (ROMs deleted or moved, folders removed). Buffered. */
     fun retainOnly(keep: Set<String>) = synchronized(lock) {
         val json = json()
@@ -80,6 +91,8 @@ class RomIndex(private val file: File) {
     }
 
     companion object {
+        /** Raise when the library learns a new ROM or archive format, so archives set aside before are read again. */
+        private const val NO_ROM_VERSION = 1
         private val lock = Any()
         private val cache = HashMap<String, JSONObject>()
         private val dirtyPaths = HashSet<String>()

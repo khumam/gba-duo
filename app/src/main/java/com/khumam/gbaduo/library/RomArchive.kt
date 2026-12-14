@@ -110,8 +110,11 @@ object RomArchive {
         }
     }
 
-    /** Largest .7z read into memory; a lone GBA ROM compresses well under this. */
-    private const val MAX_SEVEN_Z_SIZE = 48 * 1024 * 1024
+    /** Largest archive looked into: a lone ROM (32 MB at most) compresses well under this. Bigger ones hold something else. */
+    private const val MAX_ARCHIVE_SIZE = 48 * 1024 * 1024
+
+    /** An archive [size] bytes big is not a zipped game (another system's disc, a multi-game set): don't open it to see. */
+    fun tooBigForARom(name: String, size: Long): Boolean = isArchiveName(name) && size > MAX_ARCHIVE_SIZE
 
     /**
      * 7z needs random access, so the (small, compressed) archive is held in memory
@@ -119,7 +122,7 @@ object RomArchive {
      */
     private fun <T> withSevenZRom(input: InputStream, block: (String, InputStream, Long) -> T): T? {
         // A ROM compresses to under its 32 MB; anything far bigger is a multi-game set, not worth holding in memory.
-        val bytes = readCapped(input, MAX_SEVEN_Z_SIZE) ?: return null
+        val bytes = readCapped(input, MAX_ARCHIVE_SIZE) ?: return null
         val archive = try {
             SevenZFile.builder()
                 .setSeekableByteChannel(SeekableInMemoryByteChannel(bytes))

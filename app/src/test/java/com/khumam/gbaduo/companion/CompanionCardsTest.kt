@@ -22,10 +22,20 @@ class CompanionCardsTest {
         assigned: String? = null,
     ) = CompanionCards.build(installed, web, assigned, appVersion = "0.1.15")
 
+    @Test fun `with a pack to choose, no pack comes first and is in use while none is assigned`() {
+        assertEquals(CompanionCard.NoPack(inUse = true), build(installed = listOf(installed("a"))).first())
+        assertEquals(CompanionCard.NoPack(inUse = true), build(web = listOf(web("w"))).first())
+    }
+
+    @Test fun `an assigned pack the list does not show can still be taken off`() {
+        assertEquals(listOf(CompanionCard.NoPack(inUse = false), CompanionCard.Import), build(assigned = "gone"))
+    }
+
     @Test fun `no web packs gives installed then import with only the assigned one marked`() {
         val cards = build(installed = listOf(installed("a"), installed("b")), assigned = "b")
         assertEquals(
             listOf(
+                CompanionCard.NoPack(inUse = false),
                 CompanionCard.Installed(installed("a"), assigned = false),
                 CompanionCard.Installed(installed("b"), assigned = true),
                 CompanionCard.Import,
@@ -37,19 +47,19 @@ class CompanionCardsTest {
     @Test fun `a new web pack sits between installed and import`() {
         val cards = build(installed = listOf(installed("a")), web = listOf(web("w")))
         assertEquals(
-            listOf(CompanionCard.Installed(installed("a"), false), CompanionCard.Web(web("w"), update = false), CompanionCard.Import),
+            listOf(CompanionCard.NoPack(true), CompanionCard.Installed(installed("a"), false), CompanionCard.Web(web("w"), update = false), CompanionCard.Import),
             cards,
         )
     }
 
     @Test fun `a web pack already installed at the same version is not duplicated`() {
         val cards = build(installed = listOf(installed("a")), web = listOf(web("a")))
-        assertEquals(listOf(CompanionCard.Installed(installed("a"), false), CompanionCard.Import), cards)
+        assertEquals(listOf(CompanionCard.NoPack(true), CompanionCard.Installed(installed("a"), false), CompanionCard.Import), cards)
     }
 
     @Test fun `a newer web version replaces the installed card with an update card`() {
         val cards = build(installed = listOf(installed("a", "1.0.0")), web = listOf(web("a", "1.1.0")))
-        assertEquals(listOf(CompanionCard.Web(web("a", "1.1.0"), update = true), CompanionCard.Import), cards)
+        assertEquals(listOf(CompanionCard.NoPack(true), CompanionCard.Web(web("a", "1.1.0"), update = true), CompanionCard.Import), cards)
     }
 
     @Test fun `a web pack that needs a newer app is left out`() {
@@ -63,29 +73,29 @@ class CompanionCardsTest {
 
     @Test fun `an installed card takes the overview image from the catalog entry with its id`() {
         val cards = build(installed = listOf(installed("a")), web = listOf(web("a", overview = "https://x/a.png")))
-        assertEquals("https://x/a.png", (cards[0] as CompanionCard.Installed).overview)
+        assertEquals("https://x/a.png", cards.filterIsInstance<CompanionCard.Installed>().single().overview)
     }
 
     @Test fun `a web card carries its overview image`() {
         val cards = build(web = listOf(web("w", overview = "https://x/w.png")))
-        assertEquals("https://x/w.png", (cards[0] as CompanionCard.Web).overview)
+        assertEquals("https://x/w.png", cards.filterIsInstance<CompanionCard.Web>().single().overview)
     }
 
     @Test fun `an installed card takes the description from the catalog entry with its id`() {
         val cards = build(installed = listOf(installed("a")), web = listOf(web("a", description = "Tracks your party.")))
-        assertEquals("Tracks your party.", (cards[0] as CompanionCard.Installed).description)
+        assertEquals("Tracks your party.", cards.filterIsInstance<CompanionCard.Installed>().single().description)
     }
 
     @Test fun `an installed card has no description when the catalog does not know the pack`() {
         val cards = build(installed = listOf(installed("a")))
-        assertEquals(null, (cards[0] as CompanionCard.Installed).description)
+        assertEquals(null, cards.filterIsInstance<CompanionCard.Installed>().single().description)
     }
 
     @Test fun `import is always last and there is no reload card`() {
         val cards = build(installed = listOf(installed("a")), web = listOf(web("w")))
         assertEquals(CompanionCard.Import, cards.last())
         assertEquals(1, cards.count { it === CompanionCard.Import })
-        assertEquals(2, cards.size - 1)
+        assertEquals(3, cards.size - 1)
     }
 
     @Test fun `an installed pack's own overview picture wins over the catalog's`() {
@@ -93,7 +103,7 @@ class CompanionCardsTest {
             installed = listOf(installed("a")), web = listOf(web("a", overview = "https://x/a.png")),
             assignedId = null, appVersion = "0.1.15", localOverview = { "file:/packs/a/overview/a.png" },
         )
-        assertEquals("file:/packs/a/overview/a.png", (cards[0] as CompanionCard.Installed).overview)
+        assertEquals("file:/packs/a/overview/a.png", cards.filterIsInstance<CompanionCard.Installed>().single().overview)
     }
 
     @Test fun `an imported pack with an overview folder has a picture even without the catalog`() {
@@ -101,7 +111,7 @@ class CompanionCardsTest {
             installed = listOf(installed("a")), web = emptyList(),
             assignedId = null, appVersion = "0.1.15", localOverview = { "file:/packs/a/overview/a.png" },
         )
-        assertEquals("file:/packs/a/overview/a.png", (cards[0] as CompanionCard.Installed).overview)
+        assertEquals("file:/packs/a/overview/a.png", cards.filterIsInstance<CompanionCard.Installed>().single().overview)
     }
 
     @Test fun `a pack with no overview folder falls back to the catalog's picture`() {
@@ -109,7 +119,7 @@ class CompanionCardsTest {
             installed = listOf(installed("a")), web = listOf(web("a", overview = "https://x/a.png")),
             assignedId = null, appVersion = "0.1.15", localOverview = { null },
         )
-        assertEquals("https://x/a.png", (cards[0] as CompanionCard.Installed).overview)
+        assertEquals("https://x/a.png", cards.filterIsInstance<CompanionCard.Installed>().single().overview)
     }
 
     @Test fun `other region packs follow exact ones and are marked`() {
@@ -118,6 +128,7 @@ class CompanionCardsTest {
         val cards = CompanionCards.build(listOf(exact), listOf(web("w")), null, "0.1.15", installedOtherRegion = listOf(other), webOtherRegion = listOf(web("x")))
         assertEquals(
             listOf(
+                CompanionCard.NoPack(true),
                 CompanionCard.Installed(exact, false),
                 CompanionCard.Installed(other, false, otherRegion = true),
                 CompanionCard.Web(web("w"), update = false),
@@ -131,7 +142,7 @@ class CompanionCardsTest {
     @Test fun `a pack matching the exact code is never marked other region`() {
         val a = installed("a")
         val cards = CompanionCards.build(listOf(a), emptyList(), null, "0.1.15", installedOtherRegion = listOf(a))
-        assertEquals(listOf(CompanionCard.Installed(a, false), CompanionCard.Import), cards)
+        assertEquals(listOf(CompanionCard.NoPack(true), CompanionCard.Installed(a, false), CompanionCard.Import), cards)
     }
 
     @Test fun `same game family ignores region letter and GB codes`() {

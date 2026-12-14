@@ -14,12 +14,21 @@ internal object RaNative {
     external fun loginWithToken(username: String, token: String)
     external fun logout()
 
-    /** Emu thread, after NativeCore.load: hashes the ROM and starts a session. */
-    external fun loadGame(): Boolean
+    /** Emu thread, after NativeCore.load: hashes the ROM and starts a session, in rcheevos' hardcore mode or not. */
+    external fun loadGame(hardcore: Boolean): Boolean
     external fun unloadGame()
 
     /** Emu thread, after every emulated frame. */
     external fun doFrame()
+
+    /** Emu thread: may the game pause now? Always yes unless the session is hardcore. */
+    external fun canPause(): Boolean
+
+    /**
+     * The loaded game's achievements, six strings each (see [AchievementList.fromNative]); null with
+     * no game loaded. Any thread, but not while the game is being loaded or unloaded.
+     */
+    external fun achievements(): Array<String>?
 
     /** While paused: keeps the session alive and retries queued unlocks. */
     external fun idle()

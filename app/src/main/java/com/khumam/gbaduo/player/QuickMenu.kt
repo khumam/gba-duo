@@ -3,6 +3,7 @@ package com.khumam.gbaduo.player
 import android.app.Dialog
 import android.content.Context
 import com.khumam.gbaduo.R
+import com.khumam.gbaduo.achievements.AchievementList
 import com.khumam.gbaduo.emu.EmuThread
 import com.khumam.gbaduo.emu.ShaderChoice
 import com.khumam.gbaduo.emu.ShaderPreset
@@ -24,6 +25,8 @@ class QuickMenu(
     private val onSetTiltShift: (TiltShift) -> Unit,
     private val onSetIntegerScaling: (Boolean) -> Unit,
     private val onQuit: () -> Unit,
+    /** The running game's RetroAchievements list; null when there is none to show. */
+    private val achievements: () -> AchievementList? = { null },
 ) {
     private var ffSpeed = 2
     private var shader = initialShader
@@ -47,6 +50,11 @@ class QuickMenu(
                 add(context.getString(R.string.save_state) to { showSlotPicker(save = true) })
                 add(context.getString(R.string.load_state) to { showSlotPicker(save = false) })
                 add(context.getString(R.string.ff_speed, ffSpeed) to ::cycleFfSpeed)
+            }
+            achievements()?.takeIf { it.items.isNotEmpty() }?.let { list ->
+                add(context.getString(R.string.achievements_menu, list.unlocked, list.items.size) to {
+                    dialog = showAchievements(context, list, onClose = ::show)   // still paused; B comes back here
+                })
             }
             add(context.getString(R.string.shader_label, shader.displayName) to ::cycleShader)
             add(context.getString(R.string.tilt_label, tilt.displayName) to ::cycleTiltShift)

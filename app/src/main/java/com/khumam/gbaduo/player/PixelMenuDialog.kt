@@ -41,6 +41,10 @@ class PixelMenuDialog(
     private var message: CharSequence? = null
     private var search: SearchOptions? = null
     private var searchList: ListView? = null
+    private var keepsOpen = false
+
+    /** For a list that is only read: pressing a row leaves it up. */
+    internal fun keepOpen() = apply { keepsOpen = true }
 
     internal fun withMessage(text: CharSequence) = apply { message = text }
 
@@ -92,7 +96,8 @@ class PixelMenuDialog(
         val rows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         var first: View? = null
         items.forEachIndexed { index, (label, action) ->
-            val row = row(label) { dismiss(); action() }
+            val row = row(label) { if (!keepsOpen) dismiss(); action() }
+            if (keepsOpen) row.textSize = 13f   // text to read, not a choice: more of it on screen
             if (first == null || index == focusIndex) first = row
             rows.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6f) })
         }

@@ -85,9 +85,13 @@ class RomLibrary(private val context: Context) {
         val resolver = context.contentResolver
         var complete = true
         val files = folders.flatMap { tree ->
-            runCatching { collectRomFiles(resolver, tree) }.getOrElse { complete = false; emptyList() }
+            runCatching { collectRomFiles(resolver, tree) { complete = false } }.getOrElse { complete = false; emptyList() }
         }.distinctBy { it.uri.toString() }
-        val entries = files.mapNotNull { file -> readEntry(resolver, file) }.sortedBy { it.title.lowercase() }
+        val entries = files.withIndex().mapNotNull { (i, file) ->
+            // A first scan of a big card is slow: keep what is read, in case the player leaves before it ends.
+            if (i % SAVE_EVERY == SAVE_EVERY - 1) index.save()
+            readEntry(resolver, file)
+        }.sortedBy { it.title.lowercase() }
         // An unreadable folder (SD card out) keeps its cache for when it's back.
         if (complete) index.retainOnly(files.mapTo(HashSet()) { it.uri.toString() })
         index.save()
@@ -143,7 +147,8 @@ class RomLibrary(private val context: Context) {
     /** A library file as its folder's children query describes it. */
     private class RomFile(val uri: Uri, val name: String, val size: Long, val lastModified: Long)
 
-    private fun collectRomFiles(resolver: ContentResolver, tree: Uri): List<RomFile> {
+    /** The files of [tree]. Throws when the folder itself can't be listed; [onSkipped] when only a subfolder can't. */
+    private fun collectRomFiles(resolver: ContentResolver, tree: Uri, onSkipped: () -> Unit): List<RomFile> {
         val out = ArrayList<RomFile>()
         fun walk(docId: String, depth: Int) {
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
@@ -161,8 +166,8 @@ class RomLibrary(private val context: Context) {
                         out += RomFile(DocumentsContract.buildDocumentUriUsingTree(tree, id), name, size, modified)
                     }
                 }
-            } ?: if (depth == 0) throw java.io.IOException("Could not list $tree") else return
-            if (depth < MAX_DEPTH) subfolders.forEach { walk(it, depth + 1) }
+            } ?: throw java.io.IOException("Could not list $docId")
+            if (depth < MAX_DEPTH) subfolders.forEach { runCatching { walk(it, depth + 1) }.onFailure { onSkipped() } }
         }
         walk(DocumentsContract.getTreeDocumentId(tree), 0)
         return out
@@ -172,10 +177,18 @@ class RomLibrary(private val context: Context) {
         val key = file.uri.toString()
         val header = index.header(key, file.size, file.lastModified) ?: run {
             // For a zip, the header (and the platform fallback) come from the ROM inside;
-            // a zip without a ROM isn't listed (and is opened again next time, in case it gains one).
-            val rom = runCatching {
-                resolver.openInputStream(file.uri)?.use { RomArchive.readHeader(file.name, it) }
-            }.getOrNull() ?: return null
+            // a zip without a ROM isn't listed, nor opened again until it changes (a card of other
+            // systems' zips would be unpacked on every visit).
+            if (RomArchive.tooBigForARom(file.name, file.size) || index.holdsNoRom(key, file.size, file.lastModified)) return null
+            var opened = false
+            val read = runCatching {
+                resolver.openInputStream(file.uri)?.use { opened = true; RomArchive.readHeader(file.name, it) }
+            }
+            val rom = read.getOrNull() ?: run {
+                // A file that failed to read is tried again; one read through with no ROM in it is not.
+                if (opened && read.isSuccess) index.putNoRom(key, file.size, file.lastModified)
+                return null
+            }
             val parsed = RomEntry.fromHeader(rom.fileName, rom.bytes)
             RomIndex.Header(parsed.title, parsed.gameCode, parsed.platform)
                 .also { index.putHeader(key, file.size, file.lastModified, it) }
@@ -194,6 +207,8 @@ class RomLibrary(private val context: Context) {
 
         /** How many folders deep a library folder is scanned; a guard against runaway trees. */
         private const val MAX_DEPTH = 8
+        /** How many files a scan reads between writes of what it has learned. */
+        private const val SAVE_EVERY = 25
         private const val KEY_FOLDERS = "folder_uris"
         private const val KEY_LEGACY_FOLDER = "folder_uri"
         private val CHILD_COLUMNS = arrayOf(

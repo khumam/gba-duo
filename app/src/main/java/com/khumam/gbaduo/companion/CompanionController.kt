@@ -107,6 +107,11 @@ class CompanionController(
         content = message(lines.joinToString("\n\n"))
     }
 
+    /** Hardcore mode keeps the assigned pack out (it can change the game): say so instead of its layout. */
+    fun showBlocked(packName: String) {
+        content = message(context.getString(R.string.companion_pack_hardcore, packName))
+    }
+
     /**
      * Call when a pack is assigned (or re-assigned). False if its layout couldn't
      * be loaded (the screen then explains why instead).

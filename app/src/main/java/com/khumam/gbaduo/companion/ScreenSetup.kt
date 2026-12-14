@@ -2,6 +2,7 @@ package com.khumam.gbaduo.companion
 
 import android.content.Context
 import android.hardware.display.DisplayManager
+import android.view.Display
 
 /**
  * Whether this device has a second screen for the companion (the Thor) or only one (most handhelds), checked when the
@@ -29,6 +30,12 @@ object ScreenSetup {
         context.getSystemService(DisplayManager::class.java)
             ?.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)?.map { it.displayId }.orEmpty(),
     )
+
+    /** Whether the screen [displayId] is there and not switched off. */
+    fun isOn(context: Context, displayId: Int): Boolean {
+        val display = context.getSystemService(DisplayManager::class.java)?.getDisplay(displayId) ?: return false
+        return display.state != Display.STATE_OFF
+    }
 
     /** [presentationDisplayIds]: `DisplayManager.DISPLAY_CATEGORY_PRESENTATION`, the screens besides the built-in one. */
     fun isDual(presentationDisplayIds: List<Int>): Boolean = presentationDisplayIds.isNotEmpty()

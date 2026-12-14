@@ -1,8 +1,8 @@
 <resources>
     <string name="app_name">GBADuo</string>
     <plurals name="no_roms">
-        <item quantity="one">No .gba, .gb or .gbc files found in your folder</item>
-        <item quantity="other">No .gba, .gb or .gbc files found in your %d folders</item>
+        <item quantity="one">No .gba, .gb or .gbc games (or .zip/.7z of them) found in your folder</item>
+        <item quantity="other">No .gba, .gb or .gbc games (or .zip/.7z of them) found in your %d folders</item>
     </plurals>
     <string name="scanning">Scanning your folders…</string>
     <string name="manage_folders">ROM folders</string>
@@ -206,12 +206,23 @@
     <string name="ra_softcore">Unlocks still count as softcore for now: RetroAchievements has to approve GBADuo before hardcore points are recorded.</string>
     <string name="hardcore_title">Hardcore mode</string>
     <string name="hardcore_off">Off: cheats, save states, fast-forward and pack writes allowed</string>
-    <string name="hardcore_on">On: cheats, save states, fast-forward and pack writes blocked</string>
-    <string name="hardcore_rules">Turning Hardcore on disables cheats immediately and clears their enabled status for all games. Restrictions on saving and loading states, fast-forward and pack writes apply from the next game you start.</string>
+    <string name="hardcore_on">On: cheats, save states, fast-forward and packs that change games are blocked</string>
+    <string name="hardcore_rules">Turning Hardcore on disables cheats immediately and clears their enabled status for all games. Restrictions on saving and loading states, fast-forward and packs that can change games apply from the next game you start.</string>
     <string name="hardcore_blocked">Not in hardcore mode</string>
-    <string name="pack_read_only_hardcore">Read-only in hardcore</string>
+    <string name="pack_blocked_hardcore">Blocked in hardcore</string>
+    <string name="companion_pack_hardcore">%1$s can change the game, so it is blocked in hardcore mode. Pick a read-only pack, or turn hardcore off and start the game again.</string>
+    <string name="ra_mode_hardcore">Hardcore</string>
+    <string name="ra_mode_softcore">Softcore</string>
+    <string name="ra_mode_rules_only">Hardcore rules on · unlocks count as softcore</string>
     <string name="pack_writes_hardcore">Off: hardcore mode is on</string>
+    <string name="achievements_title">Achievements</string>
+    <string name="achievements_unlocked">Unlocked</string>
+    <string name="achievements_locked">Locked</string>
+    <string name="achievements_menu">Achievements %1$d/%2$d</string>
+    <string name="achievements_summary">%1$d of %2$d unlocked · %3$d of %4$d points</string>
+    <string name="achievements_none">No list yet: play it logged in to RetroAchievements. Not every game has one</string>
     <string name="ra_unlocked">Achievement unlocked</string>
+    <string name="ra_warning">Warning</string>
     <string name="ra_mastered">Set completed</string>
     <string name="ra_game_summary">%1$d of %2$d achievements unlocked</string>
     <string name="ra_no_achievements">No achievements for this game</string>
@@ -439,6 +450,7 @@
     <string name="shelf_importing">Importing…</string>
     <string name="shelf_imported">Imported %s</string>
     <string name="shelf_add_pack">Add pack</string>
+    <string name="shelf_no_pack_hint">Play this game without a companion pack.</string>
     <string name="shelf_empty_hint">No packs for this game yet. Import one.</string>
     <string name="shelf_status_loading">Loading…</string>
     <string name="shelf_status_none">No packs for this game</string>

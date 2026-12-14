@@ -2,11 +2,17 @@ package com.khumam.gbaduo.achievements
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.khumam.gbaduo.BuildConfig
+import com.khumam.gbaduo.companion.PackManifest
 
 /**
  * Settings > RetroAchievements > Hardcore mode: off by default. While on, a game started
- * gets no save or load states, no fast-forward, and no pack that can change the game.
- * Cheats are also locked for an already-running game as soon as the setting is enabled.
+ * gets no save or load states, no fast-forward, and no pack that can change the game
+ * (such a pack isn't loaded at all). Cheats are also locked for an already-running game
+ * as soon as the setting is enabled.
+ *
+ * These rules apply whether or not RetroAchievements has approved GBADuo yet; until then
+ * the unlocks themselves stay softcore (see [unlocksAsHardcore]).
  */
 object HardcoreMode {
     private const val PREFS = "retroachievements"
@@ -14,6 +20,17 @@ object HardcoreMode {
     private const val KEY_CHEAT_GENERATION = "cheat_activation_generation"
 
     data class CheatAccess(val blocked: Boolean, val generation: Long)
+
+    /** A pack that may write to the game isn't used in hardcore: not its writes, its screen or its game.lua. */
+    fun blocks(pack: PackManifest, hardcore: Boolean): Boolean = hardcore && pack.canWriteMemory
+
+    /**
+     * Whether this game's unlocks are sent as hardcore. RetroAchievements demotes them from a client it hasn't
+     * approved, and rcheevos would then show them as locked again on the next start, so RA_HARDCORE_APPROVED
+     * (app/build.gradle.kts) stays false until it has. The build sent to RA for review needs it true.
+     */
+    fun unlocksAsHardcore(hardcore: Boolean, approved: Boolean = BuildConfig.RA_HARDCORE_APPROVED): Boolean =
+        hardcore && approved
 
     fun enabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_HARDCORE, false)

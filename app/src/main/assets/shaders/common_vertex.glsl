@@ -4,7 +4,7 @@
 precision mediump float;
 
 attribute vec4 position;
-varying vec2 texCoord;
+varying highp vec2 texCoord; // highp: the LCD grid counts screen pixels with it
 
 void main() {
     gl_Position = position;
