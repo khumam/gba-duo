@@ -345,6 +345,15 @@ RA_NATIVE(doFrame)(JNIEnv* env, jobject thiz) {
     if (g_client) rc_client_do_frame(g_client);
 }
 
+/**
+ * The game jumped in time (rewind, loaded state), on the emu thread: achievements start over from their
+ * waiting state, so what changed across the jump can't unlock one. Unlocks already made stay.
+ */
+JNIEXPORT void JNICALL
+RA_NATIVE(reset)(JNIEnv* env, jobject thiz) {
+    if (g_client) rc_client_reset(g_client);
+}
+
 /** May the game pause now? rcheevos counts frames between pauses in hardcore. Emu thread. */
 JNIEXPORT jboolean JNICALL
 RA_NATIVE(canPause)(JNIEnv* env, jobject thiz) {

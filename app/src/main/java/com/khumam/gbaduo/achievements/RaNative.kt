@@ -21,6 +21,9 @@ internal object RaNative {
     /** Emu thread, after every emulated frame. */
     external fun doFrame()
 
+    /** Emu thread, after a rewind or a loaded state: achievement progress starts over. */
+    external fun reset()
+
     /** Emu thread: may the game pause now? Always yes unless the session is hardcore. */
     external fun canPause(): Boolean
 

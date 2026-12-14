@@ -55,7 +55,7 @@ class QuickMenuAchievementsTest {
                 activity.filesDir, com.khumam.gbaduo.library.Platform.GBA, "Test", "TEST", 1)),
             initialShader = ShaderChoice.Builtin(ShaderPreset.entries.first()), initialTilt = TiltShift.entries.first(),
             initialIntegerScaling = false, hardcore = false,
-            onSetFfSpeed = {}, onSetShader = {}, onSetTiltShift = {}, onSetIntegerScaling = {}, onQuit = {},
+            onSetFfSpeed = {}, onSetRewindSpeed = {}, onSetShader = {}, onSetTiltShift = {}, onSetIntegerScaling = {}, onQuit = {},
             achievements = achievements,
         ).also { it.show(); idle() }
     }

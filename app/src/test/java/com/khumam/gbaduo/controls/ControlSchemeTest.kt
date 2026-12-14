@@ -26,8 +26,9 @@ class ControlSchemeTest {
     fun defaultsMatchSpec() {
         assertEquals(GbaKeys.A, default.gameBitFor(KEYCODE_BUTTON_A))
         assertEquals(GbaKeys.B, default.gameBitFor(KEYCODE_BUTTON_B))
-        assertEquals(HotkeyAction.QUICK_MENU, default.singleActionFor(KEYCODE_BUTTON_L2))
+        assertEquals(HotkeyAction.REWIND, default.singleActionFor(KEYCODE_BUTTON_L2))
         assertEquals(HotkeyAction.FAST_FORWARD, default.singleActionFor(KEYCODE_BUTTON_R2))
+        assertNull(default.actions[HotkeyAction.QUICK_MENU]) // Back always opens it
         assertNull(default.hotkeyButton)
         assertEquals(2, default.actions.size)
         assertEquals(FastForwardMode.HOLD, default.ffMode)
@@ -52,8 +53,8 @@ class ControlSchemeTest {
     fun assignSingleActionKeySwaps() {
         val change = default.assignButton(GbaKeys.L, KEYCODE_BUTTON_L2) as Change.Done
         assertEquals(KEYCODE_BUTTON_L2, change.scheme.buttons[GbaKeys.L])
-        assertEquals(Binding.Single(KEYCODE_BUTTON_L1), change.scheme.actions[HotkeyAction.QUICK_MENU])
-        assertEquals(Target.Action(HotkeyAction.QUICK_MENU), change.moved!!.to)
+        assertEquals(Binding.Single(KEYCODE_BUTTON_L1), change.scheme.actions[HotkeyAction.REWIND])
+        assertEquals(Target.Action(HotkeyAction.REWIND), change.moved!!.to)
     }
 
     @Test
@@ -64,15 +65,15 @@ class ControlSchemeTest {
 
     @Test
     fun actionOnButtonKeySwapsWhenItHasAKey() {
-        val s = default.assignAction(HotkeyAction.QUICK_MENU, Binding.Single(KEYCODE_BUTTON_A)).scheme()
-        assertEquals(Binding.Single(KEYCODE_BUTTON_A), s.actions[HotkeyAction.QUICK_MENU])
+        val s = default.assignAction(HotkeyAction.REWIND, Binding.Single(KEYCODE_BUTTON_A)).scheme()
+        assertEquals(Binding.Single(KEYCODE_BUTTON_A), s.actions[HotkeyAction.REWIND])
         assertEquals(KEYCODE_BUTTON_L2, s.buttons[GbaKeys.A])
     }
 
     @Test
     fun singleActionsSwap() {
-        val s = default.assignAction(HotkeyAction.QUICK_MENU, Binding.Single(KEYCODE_BUTTON_R2)).scheme()
-        assertEquals(Binding.Single(KEYCODE_BUTTON_R2), s.actions[HotkeyAction.QUICK_MENU])
+        val s = default.assignAction(HotkeyAction.REWIND, Binding.Single(KEYCODE_BUTTON_R2)).scheme()
+        assertEquals(Binding.Single(KEYCODE_BUTTON_R2), s.actions[HotkeyAction.REWIND])
         assertEquals(Binding.Single(KEYCODE_BUTTON_L2), s.actions[HotkeyAction.FAST_FORWARD])
     }
 
@@ -102,10 +103,10 @@ class ControlSchemeTest {
 
     @Test
     fun hotkeyOverSingleActionUnassignsIt() {
-        assertEquals(listOf(HotkeyAction.QUICK_MENU), default.actionsUnassignedBy(KEYCODE_BUTTON_L2))
+        assertEquals(listOf(HotkeyAction.REWIND), default.actionsUnassignedBy(KEYCODE_BUTTON_L2))
         val s = default.setHotkeyButton(KEYCODE_BUTTON_L2).scheme()
         assertEquals(KEYCODE_BUTTON_L2, s.hotkeyButton)
-        assertNull(s.actions[HotkeyAction.QUICK_MENU])
+        assertNull(s.actions[HotkeyAction.REWIND])
     }
 
     @Test
@@ -121,7 +122,7 @@ class ControlSchemeTest {
     @Test
     fun resetHotkeysSkipsKeyTakenByButton() {
         val s = default.assignButton(GbaKeys.L, KEYCODE_BUTTON_L2).scheme().withDefaultHotkeys()
-        assertNull(s.actions[HotkeyAction.QUICK_MENU])
+        assertNull(s.actions[HotkeyAction.REWIND])
         assertEquals(Binding.Single(KEYCODE_BUTTON_R2), s.actions[HotkeyAction.FAST_FORWARD])
         assertEquals(KEYCODE_BUTTON_L2, s.buttons[GbaKeys.L])
     }

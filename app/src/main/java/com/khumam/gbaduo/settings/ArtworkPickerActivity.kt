@@ -56,7 +56,7 @@ class ArtworkPickerActivity : PixelPage() {
         crc = intent.getLongExtra(GameSettingsActivity.EXTRA_CRC, 0)
         api = SteamGridDb(key, UrlHttp())
 
-        page(getString(R.string.artwork_find), listOf("▲ ▼ ◀ ▶" to "Choose", "A" to "Pick", "B" to "Back"))
+        page(getString(R.string.artwork_find), listOf("▲ ▼ ◀ ▶" to getString(R.string.hint_choose), "A" to getString(R.string.hint_pick), "B" to getString(R.string.hint_back)))
         query = field(getString(R.string.artwork_search), InputType.TYPE_CLASS_TEXT)
         query.setText(intent.getStringExtra(GameSettingsActivity.EXTRA_TITLE).orEmpty())
         val go = button(getString(R.string.artwork_search_go), Pixel.YELLOW) { search() }

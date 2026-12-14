@@ -92,6 +92,7 @@
     <string name="hotkey_companion">Show or hide companion</string>
     <string name="companion_show">Companion screen</string>
     <string name="hotkey_fast_forward">Fast-forward</string>
+    <string name="hotkey_rewind">Rewind (hold)</string>
     <string name="hotkey_quick_save">Quick save state</string>
     <string name="hotkey_quick_load">Quick load state</string>
     <string name="hotkey_next_slot">Next save slot</string>
@@ -100,6 +101,7 @@
     <string name="slot_n">Slot %d</string>
     <string name="slot_empty">Slot %d — empty</string>
     <string name="ff_speed">Fast-forward: %dx</string>
+    <string name="rewind_speed">Rewind: %dx</string>
     <string name="shader_label">Shader: %s</string>
     <string name="tilt_label">Tilt-shift: %s</string>
     <string name="scale_label_on">Integer scaling: On</string>
@@ -139,6 +141,14 @@
     <string name="tag_pack_update">Pack update</string>
     <string name="position_of">%1$s / %2$s</string>
     <string name="hud_games">Games</string>
+    <string name="hint_choose">Choose</string>
+    <string name="hint_open">Open</string>
+    <string name="hint_back">Back</string>
+    <string name="hint_pick">Pick</string>
+    <string name="hint_change">Change</string>
+    <string name="hint_clear">Clear</string>
+    <string name="hint_select">Select</string>
+    <string name="hint_download">Download</string>
     <string name="hint_browse">Browse</string>
     <string name="hint_pack">Pack</string>
     <string name="hint_game_settings">Game settings</string>
@@ -170,6 +180,11 @@
     <string name="settings_group_controls">Controls</string>
     <string name="settings_group_picture">Picture</string>
     <string name="settings_group_companion">Companion</string>
+    <string name="language_title">Language</string>
+    <string name="language_summary">App and companion texts</string>
+    <string name="language_system">System default</string>
+    <string name="language_english">English</string>
+    <string name="language_spanish">Español</string>
     <string name="settings_group_more">More</string>
     <string name="picker_option_detail">%1$s · %2$s</string>
     <string name="scale_on">On: exact pixels, smaller picture</string>
@@ -188,6 +203,7 @@
     <string name="hint_filter">Filter</string>
     <string name="hint_view">View</string>
     <string name="hint_jump">Jump 5</string>
+    <string name="hint_scroll">Scroll</string>
     <string name="empty_scanning_title">Loading cartridges</string>
     <string name="empty_no_folder_title">Insert cartridge</string>
     <string name="empty_no_folder_text">Pick the folder on your device that holds your .gba, .gbc and .gb games (or .zip files with one inside). GBADuo only reads it.</string>
@@ -205,9 +221,9 @@
     <string name="ra_privacy">GBADuo keeps the login token RetroAchievements gives it, never your password. It goes online only while you\'re logged in, to identify each game you start and send your unlocks.</string>
     <string name="ra_softcore">Unlocks still count as softcore for now: RetroAchievements has to approve GBADuo before hardcore points are recorded.</string>
     <string name="hardcore_title">Hardcore mode</string>
-    <string name="hardcore_off">Off: cheats, save states, fast-forward and pack writes allowed</string>
-    <string name="hardcore_on">On: cheats, save states, fast-forward and packs that change games are blocked</string>
-    <string name="hardcore_rules">Turning Hardcore on disables cheats immediately and clears their enabled status for all games. Restrictions on saving and loading states, fast-forward and packs that can change games apply from the next game you start.</string>
+    <string name="hardcore_off">Off: cheats, save states, rewind, fast-forward and pack writes allowed</string>
+    <string name="hardcore_on">On: cheats, save states, rewind, fast-forward and packs that change games are blocked</string>
+    <string name="hardcore_rules">Turning Hardcore on disables cheats immediately and clears their enabled status for all games. Restrictions on saving and loading states, rewind, fast-forward and packs that can change games apply from the next game you start.</string>
     <string name="hardcore_blocked">Not in hardcore mode</string>
     <string name="pack_blocked_hardcore">Blocked in hardcore</string>
     <string name="companion_pack_hardcore">%1$s can change the game, so it is blocked in hardcore mode. Pick a read-only pack, or turn hardcore off and start the game again.</string>

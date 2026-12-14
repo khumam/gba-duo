@@ -47,7 +47,10 @@ abstract class PixelPage : Activity() {
     private var firstFocus: View? = null
 
     /** Builds the page frame, leaving [content] ready for the page's views. Returns the Back button. */
-    protected fun page(title: String, hints: List<Pair<String, String>> = DEFAULT_HINTS, scrollable: Boolean = true): PixelButton =
+    protected fun defaultHints(): List<Pair<String, String>> =
+        listOf("▲ ▼" to getString(R.string.hint_choose), "A" to getString(R.string.hint_open), "B" to getString(R.string.hint_back))
+
+    protected fun page(title: String, hints: List<Pair<String, String>> = defaultHints(), scrollable: Boolean = true): PixelButton =
         buildPage(title, hints, scrollable, emptyList())
 
     protected fun editorPage(title: String, headerActions: List<View>): PixelButton =
@@ -378,7 +381,6 @@ abstract class PixelPage : Activity() {
         /** Darker than the ink page: hard shadows and the hints bar. */
         const val SHADE = 0xFF120C26.toInt()
 
-        val DEFAULT_HINTS = listOf("▲ ▼" to "Choose", "A" to "Open", "B" to "Back")
     }
 }
 

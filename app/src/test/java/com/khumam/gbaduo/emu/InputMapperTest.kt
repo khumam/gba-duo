@@ -84,9 +84,32 @@ class InputMapperTest {
 
     @Test
     fun singleActionReturnsAction() {
+        val mapper = InputMapper(scheme { it.done(it.assignAction(HotkeyAction.QUICK_MENU, Binding.Single(KEYCODE_BUTTON_X))) })
+        assertEquals(KeyResult.Action(HotkeyAction.QUICK_MENU), mapper.onKey(KEYCODE_BUTTON_X, down = true))
+        assertEquals(KeyResult.Consumed, mapper.onKey(KEYCODE_BUTTON_X, down = false))
+    }
+
+    @Test
+    fun holdRewind() {
         val mapper = InputMapper()
-        assertEquals(KeyResult.Action(HotkeyAction.QUICK_MENU), mapper.onKey(KEYCODE_BUTTON_L2, down = true))
+        assertEquals(false, mapper.rewind())
+        assertEquals(KeyResult.Consumed, mapper.onKey(KEYCODE_BUTTON_L2, down = true))
+        assertEquals(true, mapper.rewind())
         assertEquals(KeyResult.Consumed, mapper.onKey(KEYCODE_BUTTON_L2, down = false))
+        assertEquals(false, mapper.rewind())
+    }
+
+    @Test
+    fun rewindComboEndsWhenItsKeyIsReleased() {
+        val mapper = InputMapper(withHotkey().let { it.done(it.assignAction(HotkeyAction.REWIND, Binding.WithHotkey(KEYCODE_BUTTON_L1))) })
+        mapper.onKey(KEYCODE_BUTTON_SELECT, down = true)
+        assertEquals(KeyResult.Consumed, mapper.onKey(KEYCODE_BUTTON_L1, down = true))
+        assertEquals(true, mapper.rewind())
+        mapper.onKey(KEYCODE_BUTTON_SELECT, down = false)
+        assertEquals(true, mapper.rewind())
+        mapper.onKey(KEYCODE_BUTTON_L1, down = false)
+        assertEquals(false, mapper.rewind())
+        assertEquals(0, mapper.keys() and GbaKeys.L)
     }
 
     @Test
@@ -185,8 +208,10 @@ class InputMapperTest {
         mapper.onKey(KEYCODE_BUTTON_B, down = true)
         mapper.onKey(KEYCODE_DPAD_LEFT, down = true)
         mapper.onKey(KEYCODE_BUTTON_R2, down = true)
+        mapper.onKey(KEYCODE_BUTTON_L2, down = true)
         mapper.releaseAll()
         assertEquals(0, mapper.keys())
         assertEquals(false, mapper.fastForward())
+        assertEquals(false, mapper.rewind())
     }
 }

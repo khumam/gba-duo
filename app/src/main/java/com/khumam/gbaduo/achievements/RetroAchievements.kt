@@ -148,6 +148,11 @@ object RetroAchievements {
         if (listStale) recordList()
     }
 
+    /** After a rewind or a loaded state: memory jumped, so the runtime starts over (unlocks are kept). */
+    fun timeJumped() {
+        if (gameActive) RaNative.reset()
+    }
+
     /** The running game's list, for the quick menu; null when RetroAchievements has no game loaded. Any thread. */
     fun achievements(): AchievementList? {
         if (!gameActive) return null

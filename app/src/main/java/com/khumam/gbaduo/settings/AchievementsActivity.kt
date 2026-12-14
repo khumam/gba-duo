@@ -26,7 +26,7 @@ class AchievementsActivity : PixelPage() {
         val dir = intent.getStringExtra(GameSettingsActivity.EXTRA_GAME_DIR) ?: return finish()
         RetroAchievements.init(this)   // whose list to show
         val list = AchievementList.load(File(dir, AchievementList.FILE_NAME), RetroAchievements.storedUsername)
-        page(getString(R.string.achievements_title), listOf("▲ ▼" to "Scroll", "B" to "Back"))
+        page(getString(R.string.achievements_title), listOf("▲ ▼" to getString(R.string.hint_scroll), "B" to getString(R.string.hint_back)))
 
         val platform = intent.getStringExtra(GameSettingsActivity.EXTRA_PLATFORM).orEmpty()
         val title = intent.getStringExtra(GameSettingsActivity.EXTRA_TITLE).orEmpty()
