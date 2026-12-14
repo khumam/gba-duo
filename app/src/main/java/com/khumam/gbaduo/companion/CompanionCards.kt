@@ -2,9 +2,6 @@ package com.khumam.gbaduo.companion
 
 /** One card in the second-screen companion carousel. */
 sealed interface CompanionCard {
-    /** Play without a pack; [inUse] while the game has none assigned. */
-    data class NoPack(val inUse: Boolean) : CompanionCard
-
     /** [overview] and [description]: from the catalog entry with this pack's id, when the catalog is reachable and has one. */
     data class Installed(
         val pack: PackManifest,
@@ -27,9 +24,8 @@ sealed interface CompanionCard {
 object CompanionCards {
 
     /**
-     * "No pack", installed packs, web packs worth downloading, then Import. [installed] and [web] are
+     * Installed packs, web packs worth downloading, then Import. [installed] and [web] are
      * already filtered to the game. A web pack with a newer version replaces its installed card.
-     * "No pack" is left out when there is no pack to choose instead and none assigned.
      */
     fun build(
         installed: List<PackManifest>,
@@ -60,8 +56,6 @@ object CompanionCards {
         val cards = allInstalled.filter { it.id !in replaced }.map {
             CompanionCard.Installed(it, it.id == assignedId, localOverview(it) ?: catalog[it.id]?.overview, catalog[it.id]?.description?.ifBlank { null }, it.id in otherInstalledIds)
         }
-        val packs = cards + downloads
-        val noPack = if (packs.isEmpty() && assignedId == null) emptyList() else listOf(CompanionCard.NoPack(inUse = assignedId == null))
-        return noPack + packs + CompanionCard.Import
+        return cards + downloads + CompanionCard.Import
     }
 }

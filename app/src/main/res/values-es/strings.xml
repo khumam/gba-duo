@@ -451,6 +451,7 @@
     <string name="shelf_hint_apply">Aplicar</string>
     <string name="shelf_hint_read">Leer</string>
     <string name="shelf_hint_reload">Recargar</string>
+    <string name="shelf_hint_no_pack">Sin pack</string>
     <string name="shelf_downloading">Descargando…</string>
     <string name="shelf_importing">Importando…</string>
     <string name="shelf_imported">%s importado</string>

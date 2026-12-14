@@ -11,6 +11,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.text.InputType
 import android.text.SpannableStringBuilder
+import android.util.TypedValue
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
@@ -132,10 +133,13 @@ abstract class PixelPage : Activity() {
         bar.addView(TextView(this).apply {
             text = sb
             typeface = Fonts.display(this@PixelPage)
-            textSize = 11f
             letterSpacing = 0.06f
-            isSingleLine = true
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            // One line: a page with many hints, or a longer language, gets smaller text instead of a cut-off one.
+            // (maxLines, not isSingleLine, and a fixed height: auto-sizing needs both.)
+            maxLines = 1
+            gravity = Gravity.CENTER_VERTICAL
+            setAutoSizeTextTypeUniformWithConfiguration(8, 11, 1, TypedValue.COMPLEX_UNIT_SP)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(12) })
         bar.addView(TextView(this).apply {
             text = "V${BuildConfig.VERSION_NAME}"
             typeface = Fonts.display(this@PixelPage, bold = true)

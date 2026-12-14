@@ -2,14 +2,18 @@ package com.khumam.gbaduo.companion.ui
 
 import android.content.Intent
 import android.os.Looper
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import com.khumam.gbaduo.R
 import com.khumam.gbaduo.library.Platform
 import com.khumam.gbaduo.storage.GameStorage
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -20,15 +24,16 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
+import org.robolectric.shadows.ShadowToast
 import java.io.File
 
-/** The second screen's pack list: playing without a pack, as the library's Companion pack menu allows. */
+/** The second screen's pack list: playing without a pack, the button beside Reload (Y on the controller). */
 @RunWith(RobolectricTestRunner::class)
 class CompanionShelfNoPackTest {
 
     private val app = RuntimeEnvironment.getApplication()
     private val storage by lazy { GameStorage.forGame(app.filesDir, Platform.GBA, "Game", "BPRE", 1L) }
-    private val noPack get() = app.getString(R.string.no_companion_pack).uppercase()
+    private val noPack get() = app.getString(R.string.no_companion_pack)
     private val inUse get() = app.getString(R.string.shelf_active).uppercase()
 
     @Before
@@ -52,7 +57,17 @@ class CompanionShelfNoPackTest {
     private fun CompanionShelfActivity.card(name: String) =
         window.decorView.views().firstOrNull { it.isClickable && name in it.texts() }
 
+    private fun CompanionShelfActivity.described(label: String) =
+        window.decorView.views().firstOrNull { it.contentDescription == label }
+
+    private val CompanionShelfActivity.noPackButton get() = described(noPack)!!
+
     private fun CompanionShelfActivity.focused() = window.decorView.findFocus()?.texts().orEmpty()
+
+    private fun CompanionShelfActivity.press(key: Int) {
+        dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+        dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+    }
 
     private fun await(done: () -> Boolean) {
         repeat(500) {
@@ -72,43 +87,83 @@ class CompanionShelfNoPackTest {
 
     private lateinit var controller: ActivityController<CompanionShelfActivity>
 
-    private fun open(): CompanionShelfActivity {
+    private fun open(card: String = "ALPHA"): CompanionShelfActivity {
         controller = Robolectric.buildActivity(CompanionShelfActivity::class.java, gameIntent("Game", 1L)).setup()
         val activity = controller.get()
-        await { activity.card("ALPHA") != null }
+        await { activity.card(card) != null }
         return activity
     }
 
-    @Test fun theNextGameDoesNotOpenWithTheCursorOnNoPack() {
+    @Test fun noPackIsAButtonBesideReloadAndNotACard() {
         storage.packId = "a"
         val activity = open()
-        activity.card(noPack)!!.requestFocus()
-        activity.card(noPack)!!.performClick()
-        await { activity.card(noPack)?.texts()?.contains(inUse) == true && noPack in activity.focused() }
 
-        controller.newIntent(gameIntent("Other game", 2L))
-
-        await { "ALPHA" in activity.focused() }
+        assertNull(activity.card(noPack.uppercase()))
+        val reload = activity.described(app.getString(R.string.shelf_hint_reload))!!
+        assertSame(reload.parent, activity.noPackButton.parent)
+        assertEquals(View.VISIBLE, activity.noPackButton.visibility)
+        assertFalse(activity.noPackButton.isActivated)
     }
 
-    @Test fun choosingNoPackTakesThePackOffTheGameAndKeepsTheCursorThere() {
+    @Test fun theButtonTakesThePackOffTheGame() {
         storage.packId = "a"
         val activity = open()
         assertTrue(inUse in activity.card("ALPHA")!!.texts())
-        assertFalse(inUse in activity.card(noPack)!!.texts())
 
-        activity.card(noPack)!!.performClick()
+        activity.noPackButton.performClick()
 
         assertNull(storage.packId)
-        await { activity.card(noPack)?.texts()?.contains(inUse) == true }
-        assertFalse(inUse in activity.card("ALPHA")!!.texts())
-        assertTrue(noPack in activity.focused())
+        assertEquals(app.getString(R.string.shelf_no_pack_hint), ShadowToast.getTextOfLatestToast())
+        await { activity.noPackButton.isActivated && inUse !in activity.card("ALPHA")!!.texts() }
+        assertTrue("ALPHA" in activity.focused())
     }
 
-    @Test fun openingAGameWithNoPackPutsTheCursorOnAPackAsBefore() {
+    @Test fun yOnTheControllerDoesTheSame() {
+        storage.packId = "a"
         val activity = open()
+
+        activity.press(KeyEvent.KEYCODE_BUTTON_Y)
+
+        assertNull(storage.packId)
+        await { activity.noPackButton.isActivated }
+    }
+
+    @Test fun yDoesNothingWhileTheClockCoversThePacks() {
+        storage.packId = "a"
+        val activity = open()
+        activity.finish() // Back: the clock covers the packs again
+
+        activity.press(KeyEvent.KEYCODE_BUTTON_Y)
+
+        assertEquals("a", storage.packId)
+    }
+
+    @Test fun openingAGameWithNoPackShowsTheButtonAsInUse() {
+        val activity = open()
+
+        await { activity.noPackButton.isActivated }
         assertTrue("ALPHA" in activity.focused())
-        assertTrue(inUse in activity.card(noPack)!!.texts())
+    }
+
+    /** The assigned pack was deleted: the cards are the same before and after, the button still has to change. */
+    @Test fun aMissingPackCanStillBeTakenOff() {
+        storage.packId = "gone"
+        val activity = open()
+        assertEquals(View.VISIBLE, activity.noPackButton.visibility)
+        assertFalse(activity.noPackButton.isActivated)
+
+        activity.noPackButton.performClick()
+
+        assertNull(storage.packId)
+        await { activity.noPackButton.isActivated }
+    }
+
+    @Test fun theButtonIsHiddenWhenThereIsNoPackToChooseAndNoneAssigned() {
+        File(app.filesDir, "packs/a").deleteRecursively()
+        val activity = open(app.getString(R.string.shelf_add_pack).uppercase())
+
+        assertNotNull(activity.described(noPack))
+        assertEquals(View.GONE, activity.noPackButton.visibility)
     }
 
     @Test fun theStatusLineCountsOnlyPacks() {
@@ -124,7 +179,7 @@ class CompanionShelfNoPackTest {
             .apply { isAccessible = true }.get(activity) as MutableMap<String, MutableList<GameStorage>>
         waiting["web:w"] = mutableListOf(storage)
 
-        activity.card(noPack)!!.performClick()
+        activity.noPackButton.performClick()
 
         assertTrue(waiting.getValue("web:w").isEmpty())
     }
