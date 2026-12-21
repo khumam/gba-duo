@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=GBADuo
+Icon=gbaduo
+Exec=gbaduo %u
+MimeType=application/x-gba-rom;application/x-gameboy-rom;application/x-gameboy-color-rom;
+Categories=Game;Emulator;
+Terminal=false

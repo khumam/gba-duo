@@ -1,0 +1,31 @@
+{
+  "type":"column","children":[
+    {"type":"row","class":"heading","children":[
+      {"type":"text","text":"Field guide","class":"title"},
+      {"type":"text","text":"3 items","class":"count"}
+    ]},
+    {"type":"input","state":"query","placeholder":"Find an item","maxLength":6,
+     "onSubmit":{"set":{"result":"{text}"}}},
+    {"type":"row","class":"slots","children":[
+      {"type":"button","text":"Compass","drag":{"id":7},"onClick":{"set":{"tapped":1}}},
+      {"type":"button","text":"Drop here","onDrop":{"set":{"item":"{drag.id}"}}},
+      {"type":"button","text":"Reset","onClick":{"zoom":"reset"}}
+    ]},
+    {"type":"box","id":"map","zoom":{"min":1,"max":3},"children":[
+      {"type":"box","class":"lake"},
+      {"type":"box","class":"trail"},
+      {"type":"text","class":"pin","text":"North pass","onClick":{"set":{"pin":true}}}
+    ]},
+    {"type":"row","class":"tools","children":[
+      {"type":"button","text":"Zoom out","onClick":{"zoom":"out"}},
+      {"type":"button","text":"Zoom in","onClick":{"zoom":"in"}}
+    ]},
+    {"type":"column","class":"scroll","children":[
+      {"type":"text","text":"Trail notes","class":"subtitle"},
+      {"type":"text","text":"East ridge"},
+      {"type":"text","text":"River crossing"},
+      {"type":"text","text":"Pine forest"},
+      {"type":"text","text":"South gate"}
+    ]}
+  ]
+}
