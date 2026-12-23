@@ -41,6 +41,9 @@ bool gbaduo_script_load(const char* source, const char* packDir);
  */
 int gbaduo_script_probe(char* reason, size_t size);
 
+/** Replace the companion UI state with a table supplied under the Lua error and instruction guards. */
+bool gbaduo_script_set_ui(gbaduo_push_args push, void* userdata);
+
 /** update(ui) as malloc'd JSON (free it), or NULL on failure. */
 char* gbaduo_script_tick(void);
 

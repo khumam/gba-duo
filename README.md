@@ -11,6 +11,7 @@
 
 <p>
   <strong><a href="https://github.com/khumam/gba-duo/releases/latest">Download</a></strong>
+  · <strong><a href="#linux-handhelds">Linux handhelds</a></strong>
   · <strong><a href="#features">Features</a></strong>
   · <strong><a href="#companion-packs">Companion packs</a></strong>
   · <strong><a href="#make-your-own-pack">Make your own pack</a></strong>
@@ -36,10 +37,13 @@ script), so anyone can build one for their favorite game.
 | Retroid Pocked Duo | Tested                                                                   |
 | Others             | Should run on any dual-screen Android 11+ device (arm64), not yet tested |
 
-The companion needs a second screen. Open GBADuo on either screen: the game
-plays there and the companion takes the other one.
+On Android, open GBADuo on either screen. The game plays there and the companion
+uses the other one. The experimental [Linux handheld build](#linux-handhelds)
+lets you switch between the game and companion on a single screen.
 
 ## Install
+
+### Android
 
 1. Download `gbaduo-<version>.apk` from the
    [latest release](https://github.com/khumam/gba-duo/releases/latest) on the device.
@@ -60,6 +64,40 @@ when you tap the button. You can also grab the APK from the
 [releases page](https://github.com/khumam/gba-duo/releases) yourself.
 
 </details>
+
+### Linux handhelds
+
+The first target is the **TrimUI Brick**. The packages have been tested on
+Linux ARM64 with virtual display and audio drivers. Physical Brick testing is
+still pending.
+
+1. Choose the ZIP for your firmware below. If you're building from source,
+   follow the [handheld build guide](linux/handheld/README.md#rebuild) and
+   look in the build directory's `dist/` folder.
+2. Back up your saves. Extract the **contents** of the ZIP directly into the
+   destination below, preserving the folder structure. On NextUI and NXRedux,
+   keep both `Tools` and `Emus`.
+3. Copy your own `.gba`, `.gbc` or `.gb` files into the suggested ROM folder.
+   All paths in the table start at the SD card root.
+
+| Firmware | ZIP | Extract into | Suggested ROM folder | Launch from |
+| --- | --- | --- | --- | --- |
+| NextUI / NXRedux | `GBADuo-NextUI-NXRedux-aarch64.zip` | SD root | `Roms/GBADuo (GBAD)/` | **Tools → GBADuo** or select a ROM directly |
+| CrossMix | `GBADuo-CrossMix-aarch64.zip` | SD root | `Apps/GBADuo/roms/` | **Apps → GBADuo** |
+| PortMaster | `GBADuo-PortMaster-aarch64.zip` | Firmware's `ports/` folder | `ports/gbaduo/roms/` | **Ports → GBADuo** |
+
+Safely eject the card, insert it into the handheld and launch GBADuo. The
+Shelf scans for games on first launch. If a game is missing, press **Start**
+and open **ROM folders** to add its folder.
+
+**Companion Packs** are optional. On the default TrimUI layout, highlight a
+game on the Shelf and press **Y** to choose a pack. During play, open
+**Menu → Companion screen**. Press **Menu** again to return to the game.
+
+**Saves, settings, installed packs and `launch.log`** are stored in
+`Saves/GBADuo/` on TrimUI and `ports/gbaduo/data/` on PortMaster. Keep this
+folder when updating. See the [handheld guide](linux/handheld/README.md)
+for firmware requirements, controller mappings and suspend support.
 
 ## Features
 

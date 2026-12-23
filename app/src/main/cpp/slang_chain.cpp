@@ -2,7 +2,9 @@
 #include "slang_chain.h"
 
 #include <GLES3/gl31.h>
+#if defined(__ANDROID__)
 #include <android/log.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -12,7 +14,11 @@
 #include <memory>
 
 #define TAG "GBADuoSlang"
+#if defined(__ANDROID__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, TAG, __VA_ARGS__)
+#else
+#define LOGW(...) do { std::fprintf(stderr, __VA_ARGS__); std::fputc('\n', stderr); } while (0)
+#endif
 
 namespace {
 

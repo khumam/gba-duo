@@ -1,0 +1,12 @@
+allprojects { p ->
+    p.afterEvaluate {
+        if (p.name == 'app') {
+            p.android.sourceSets.test.java.srcDir(new File(p.rootDir,"linux/tests/audit/android"))
+            p.android.sourceSets.test.java.srcDir(new File(p.rootDir,"linux/tests/reference"))
+            p.tasks.withType(Test).configureEach {
+                maxHeapSize = '1200m'
+                outputs.upToDateWhen { false }
+            }
+        }
+    }
+}
