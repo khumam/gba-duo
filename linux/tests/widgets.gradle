@@ -1,0 +1,5 @@
+allprojects { p ->
+    p.afterEvaluate {
+        if (p.name == 'app') p.android.sourceSets.test.java.srcDir(new File(p.rootDir,"linux/tests/reference"))
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "id":"widget-test", "name":"Field guide", "author":"GBADuo", "version":"1.0.0",
+  "formatVersion":5, "match":{"gameCode":["BPRE"]},
+  "styles":["style.css"], "layout":"layout.json",
+  "screen":{"width":360,"height":413}
+}

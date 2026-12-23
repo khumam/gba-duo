@@ -2487,6 +2487,30 @@ static char* pop_json(lua_State* L, const char* what) {
     return buf.data;
 }
 
+struct UiCall { gbaduo_push_args push; void* userdata; };
+
+static int replace_ui(lua_State* L) {
+    struct UiCall* call = lua_touserdata(L, 1);
+    call->push(L, call->userdata);
+    lua_setglobal(L, "ui");
+    return 0;
+}
+
+bool gbaduo_script_set_ui(gbaduo_push_args push, void* userdata) {
+    activate(SCRIPT_COMPANION);
+    lua_State* L = g_script.L;
+    if (!L || !push) return false;
+    struct UiCall call = {push, userdata};
+    lua_pushcfunction(L, replace_ui);
+    lua_pushlightuserdata(L, &call);
+    start_budget(INSTRUCTION_BUDGET_PER_TICK, TIME_BUDGET_PER_TICK_MS);
+    if (lua_pcall(L, 1, 0, 0) != LUA_OK) {
+        lua_pop(L, 1);
+        return false;
+    }
+    return true;
+}
+
 char* gbaduo_script_tick(void) {
     activate(SCRIPT_COMPANION);
     if (!g_script.L) {
