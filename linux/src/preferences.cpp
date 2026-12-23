@@ -1,5 +1,8 @@
 #include "rom_archive.h"
 #include "settings.h"
+#ifdef __linux__
+#include <sys/vfs.h>
+#endif
 #include <charconv>
 #include <fstream>
 #include <iomanip>
@@ -46,7 +49,18 @@ void Preferences::update(const std::map<string,string> &changes) {
     auto temp = dir/"preferences-v1.tmp";
     if(fs::is_symlink(temp)) throw std::runtime_error("Invalid preferences path");
     std::ofstream out(temp);
-    fs::permissions(temp,fs::perms::owner_read|fs::perms::owner_write);
+    std::error_code mode;
+    fs::permissions(temp,fs::perms::owner_read|fs::perms::owner_write,mode);
+#ifdef __linux__
+    // FAT and exFAT use a volume-wide mode. Preserve strict errors on POSIX volumes.
+    struct statfs volume{};
+    if (mode && SDL_getenv("GBADUO_HANDHELD") && statfs(temp.c_str(),&volume)==0 &&
+        (volume.f_type==0x4d44 || volume.f_type==0x2011bab0)) {
+        SDL_Log("Preferences use SD card permissions");
+        mode.clear();
+    }
+#endif
+    if (mode) throw fs::filesystem_error("Preferences permissions",temp,mode);
     for (auto &[k,v] : next) out << std::quoted(k) << ' ' << std::quoted(v) << '\n';
     out.close();
     if (!out) throw std::runtime_error("Could not write preferences");

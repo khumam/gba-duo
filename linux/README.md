@@ -1,5 +1,7 @@
 # GBADuo for Linux (experimental)
 
+See the [handheld build and SD installation guide](handheld/README.md) for TrimUI Brick and PortMaster.
+
 A standalone SDL3 player for GBA, GB and GBC ROMs, including ZIP and 7z archives. It uses the
 same mGBA core, rcheevos library, typefaces and GLES shader sources as Android.
 The SDL frontend supports gamepads, keyboards and touch controls.

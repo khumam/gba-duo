@@ -1,3 +1,4 @@
+#include "handheld.h"
 #include "release.h"
 #include <ctime>
 #include "view.h"
@@ -131,8 +132,19 @@ static int browse(Frontend *app, const char *folder) {
     bool dirty = true, triggers[2] = {};
     Action held = Action::None;
     Uint64 next = 0;
+    bool sleeping=false;
     while (true) {
+        handheld_pump();
         if(launcher_pending())break;
+        if(sleeping) {
+            SDL_Event event{};
+            if(SDL_WaitEventTimeout(&event,150)) {
+                handle_pad(app,&event);
+                if(event.type==SDL_EVENT_QUIT || event.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED) break;
+                if(event.type==SDL_EVENT_DID_ENTER_FOREGROUND) {sleeping=false;dirty=true;}
+            }
+            continue;
+        }
         if(settings.poll(shelf)) dirty=true;
         if(update.task.valid()){
             if(!settings.prefs.index("autoUpdate",2))update.stop=true;
@@ -144,7 +156,7 @@ static int browse(Frontend *app, const char *folder) {
                 dirty=true;
             }
         }
-        if(settings.prefs.index("companion",3)==0)second.show(app->window);
+        if(!handheld_active() && settings.prefs.index("companion",3)==0)second.show(app->window);
         else if(second.attempted)second.close();
         bool browsing=second.renderer && settings.open && settings.page=="pack";
         bool clockChanged=second.view.clockVisible==browsing || second.minute!=std::time(nullptr)/60;
@@ -164,6 +176,12 @@ static int browse(Frontend *app, const char *folder) {
         Action a = Action::None;
         if (SDL_WaitEventTimeout(&e, !dirty && held == Action::None ? 250 : 16)) {
             handle_pad(app, &e);
+            if(handheld_active() && e.type==SDL_EVENT_WILL_ENTER_BACKGROUND) {
+                held=Action::None;
+                triggers[0]=triggers[1]=false;
+                sleeping=true;
+                continue;
+            }
             if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) break;
             if(e.type==SDL_EVENT_DISPLAY_ADDED || e.type==SDL_EVENT_DISPLAY_REMOVED){
                 second.close();dirty=true;continue;
@@ -196,7 +214,8 @@ static int browse(Frontend *app, const char *folder) {
                     dirty=true;
                     continue;
                 }
-                a = button(e.gbutton.button);
+                a = handheld_active() && e.gbutton.button==SDL_GAMEPAD_BUTTON_GUIDE
+                    ? Action::Favorite : button(e.gbutton.button);
                 if (repeatable(a)) {
                     held = a;
                     next = SDL_GetTicks() + 330;

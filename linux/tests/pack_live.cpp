@@ -1,3 +1,4 @@
+#include "handheld.h"
 // Optional integration test. Reads a separate gbaduo-companions checkout.
 #include "pack_runtime.h"
 #include "view.h"
@@ -21,10 +22,13 @@ int main(int argc, char **argv) try {
           "pack_live <gbaduo-companions> [--online]");
     const auto repo = fs::absolute(argv[1]);
     bool online = argc == 3;
+    int width=960,height=540;
+    check(handheld_init(&width,&height),SDL_GetError());
     check(SDL_Init(SDL_INIT_VIDEO), SDL_GetError());
     SDL_Window *window = nullptr;
     SDL_Renderer *renderer = nullptr;
-    check(SDL_CreateWindowAndRenderer("Browser", 960, 540, SDL_WINDOW_HIDDEN, &window, &renderer),
+    check(handheld_active() ? handheld_window(&window,&renderer,width,height,false) :
+          SDL_CreateWindowAndRenderer("Browser", width,height, SDL_WINDOW_HIDDEN, &window, &renderer),
           SDL_GetError());
     auto dir = fs::temp_directory_path() / ("duo-browser-" + std::to_string(SDL_GetPerformanceCounter()));
     check(fs::create_directory(dir), "scratch folder");
@@ -159,7 +163,10 @@ int main(int argc, char **argv) try {
         check(screen && rt->reason.empty(), pack_error(rt));
         if (s.current().code == "BPRE") {
             check(rt->hits.size() == 1, "FireRed welcome");
-            rt->activateHit(0, window);
+            SDL_Event press{};
+            press.type=SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+            press.gbutton.button=SDL_GAMEPAD_BUTTON_SOUTH;
+            check(pack_input(rt,window,&press,true),"FireRed controller activate");
             screen = pack_surface(rt, 720, 540);
             check(screen && rt->reason.empty() && rt->hits.size() > 1, "Open FireRed: " + rt->reason);
         }
@@ -189,6 +196,11 @@ int main(int argc, char **argv) try {
             SDL_Event e{};
             e.type = SDL_EVENT_KEY_DOWN;
             e.key.key = k;
+            if(handheld_active()) {
+                e.type=SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+                e.gbutton.button=k==SDLK_F1?SDL_GAMEPAD_BUTTON_GUIDE:
+                    k==SDLK_DOWN?SDL_GAMEPAD_BUTTON_DPAD_DOWN:SDL_GAMEPAD_BUTTON_SOUTH;
+            }
             check(SDL_PushEvent(&e), "Quick Menu input");
         }
         check(run_rom(&frontend, rom.c_str()) == FINISHED, "player with pack");
@@ -322,6 +334,8 @@ int main(int argc, char **argv) try {
     }
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
+    handheld_shutdown();
+    SDL_Quit();
     return 0;
 } catch (const std::exception &e) {
     std::cerr << e.what() << std::endl;

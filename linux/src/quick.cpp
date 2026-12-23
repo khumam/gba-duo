@@ -1,3 +1,4 @@
+#include "handheld.h"
 #include "quick.h"
 #include "pixels.h"
 #include "settings.h"
@@ -356,5 +357,5 @@ bool quick_draw(QuickMenu *m, SDL_Renderer *renderer) {
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
     bool ok = SDL_RenderTexture(renderer, texture, nullptr, &m->panelBounds);
     SDL_DestroyTexture(texture);
-    return ok && SDL_RenderPresent(renderer);
+    return ok && frontend_present(renderer);
 }

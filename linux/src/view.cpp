@@ -1,3 +1,4 @@
+#include "handheld.h"
 #include "achievements.h"
 #include <ctime>
 #include "view.h"
@@ -1003,7 +1004,7 @@ bool View::present(SDL_Renderer *renderer, const Shelf &s, const Picker &picker,
     if (!frame) return false;
     bool ok = SDL_SetRenderLogicalPresentation(renderer, width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX)
         && SDL_RenderClear(renderer) && SDL_RenderTexture(renderer, frame, nullptr, nullptr);
-    ok=ok && SDL_RenderPresent(renderer);
+    ok=ok && frontend_present(renderer);
     SDL_DestroyTexture(frame);
     return ok;
 }

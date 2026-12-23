@@ -1,3 +1,4 @@
+#include "handheld.h"
 #include "frontend.h"
 #include <limits.h>
 #include <stdio.h>
@@ -82,10 +83,18 @@ int main(int argc, char **argv) {
         return 2;
     }
     rom = path;
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
+    int width=960,height=640;
+    if (!handheld_init(&width,&height) || !SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
+        handheld_shutdown();
+        SDL_Quit();
         SDL_free(path);
         return 1;
+    }
+    if (handheld_active()) {
+        SDL_HideCursor();
+        const char *db = SDL_getenv("GBADUO_CONTROLLER_DB");
+        if (db && SDL_AddGamepadMappingsFromFile(db)<0) SDL_Log("Mappings: %s",SDL_GetError());
     }
     char *pref = dir ? NULL : SDL_GetPrefPath("", "gbaduo");
     struct Frontend app = {.save_dir = dir ? dir : pref, .limit = limit};
@@ -99,9 +108,7 @@ int main(int argc, char **argv) {
         result = forwarded < 0;
         if (result) fprintf(stderr, "Could not forward ROM to the current player.\n");
     } else if (!app.save_dir ||
-               !SDL_CreateWindowAndRenderer("GBADuo", 960, 640,
-                                            fullscreen ? SDL_WINDOW_FULLSCREEN : SDL_WINDOW_RESIZABLE,
-                                            &app.window, &app.renderer)) {
+               !handheld_window(&app.window,&app.renderer,width,height,fullscreen)) {
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
     } else {
         result = browse ? library(&app, rom) : run_external(&app, rom) == FAILED;
@@ -117,6 +124,7 @@ int main(int argc, char **argv) {
     if (app.pad) SDL_CloseGamepad(app.pad);
     SDL_DestroyRenderer(app.renderer);
     SDL_DestroyWindow(app.window);
+    handheld_shutdown();
     SDL_free(path);
     SDL_free(pref);
     SDL_Quit();

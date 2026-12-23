@@ -1,3 +1,4 @@
+#include "handheld.h"
 #include "shader.h"
 #include "ambient.h"
 #include "pixels.h"
@@ -242,7 +243,7 @@ bool picture_draw(Picture *p,const Uint32 *pixels,unsigned touch,const char *mes
     }
     p->note.draw(p->renderer,message,w,h,true);
     ra_draw(ra,p->renderer);
-    return !present || SDL_RenderPresent(p->renderer);
+    return !present || frontend_present(p->renderer);
 }
 
 void picture_destroy(Picture *p) {

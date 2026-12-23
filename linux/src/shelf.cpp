@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iomanip>
 #include <regex>
+#include <sstream>
 
 static string lower(string s) {
     for (auto &c : s) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
@@ -199,6 +200,19 @@ Shelf::Shelf(const fs::path &dir, const char *root, bool scanFolders) : state(di
         folder = last;
         savedSelection = selected;
         return;
+    }
+    // Seed the first library only. A user's folder choices take precedence.
+    if (!root && last.empty()) {
+        if (const char *dirs = SDL_getenv("GBADUO_ROM_DIRS")) {
+            std::istringstream paths(dirs);
+            while (std::getline(paths, path, ':')) {
+                std::error_code ec;
+                if (!fs::is_directory(path,ec)) continue;
+                if (last.empty()) last = path;
+                else if (last != path && std::find(extra.begin(),extra.end(),path)==extra.end())
+                    extra.emplace_back(path);
+            }
+        }
     }
     if (root || !last.empty()) {
         fs::path target = fs::absolute(root ? root : last).lexically_normal();

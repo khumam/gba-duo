@@ -1,3 +1,4 @@
+#include "handheld.h"
 #include "pack.h"
 #include "ambient.h"
 #include "layers.h"
@@ -8,6 +9,7 @@
 #include "achievements.h"
 #include "frontend.h"
 #include "options.h"
+#include <mgba/core/log.h>
 #include <mgba/core/serialize.h>
 #include <mgba/core/rewind.h>
 #include <mgba/core/cheats.h>
@@ -76,7 +78,7 @@ static bool attach_save(struct mCore *core, const char *dir) {
 }
 
 static SDL_AudioStream *open_audio(struct AudioControl *control) {
-    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) return NULL;
+    if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) return NULL;
     SDL_AudioSpec device = {0};
     int minimum = 0;
     SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &device, &minimum);
@@ -140,6 +142,7 @@ static bool drain_audio(struct mCore *core, SDL_AudioStream *stream, struct Stre
 }
 
 void handle_pad(struct Frontend *app, const SDL_Event *event) {
+    if (event->type == SDL_EVENT_JOYSTICK_ADDED) handheld_map(event->jdevice.which);
     if (event->type == SDL_EVENT_GAMEPAD_ADDED && !app->pad) app->pad = SDL_OpenGamepad(event->gdevice.which);
     if (event->type == SDL_EVENT_GAMEPAD_REMOVED && app->pad &&
         event->gdevice.which == SDL_GetGamepadID(app->pad)) {
@@ -184,6 +187,7 @@ static bool before_write(void *data) {
 }
 
 static SDL_Window *second_screen(struct Frontend *app,bool dynamic) {
+    if (handheld_active()) return NULL;
     if(!app->companion && !dynamic) return NULL;
     int count=0;
     SDL_DisplayID *displays=SDL_GetDisplays(&count);
@@ -295,12 +299,20 @@ static enum Result play(struct mCore *core, struct Frontend *app, Uint32 crc,con
     Uint64 back_since = 0;
     bool running = true;
 
+    Uint64 audio_retry = SDL_GetTicks() + 3000;
     while (running) {
+        handheld_pump();
         if(launcher_pending())break;
         bool consumed_menu=false;
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             handle_pad(app, &event);
+            if (handheld_active() && event.type == SDL_EVENT_AUDIO_DEVICE_REMOVED &&
+                !event.adevice.recording && audio) {
+                SDL_DestroyAudioStream(audio);
+                audio=NULL;
+                audio_retry=SDL_GetTicks()+500;
+            }
             if (event.type == SDL_EVENT_GAMEPAD_REMOVED && !app->pad) {
                 keys = (struct Hotkeys){0};
                 turbo = false;
@@ -352,7 +364,10 @@ static enum Result play(struct mCore *core, struct Frontend *app, Uint32 crc,con
                     touch=0;
                     contacts=(struct Contacts){0};
                     pack_blur(pack);
-                    if(audio) SDL_ClearAudioStream(audio);
+                    if(audio) {
+                        SDL_ClearAudioStream(audio);
+                        if(handheld_active()) SDL_PauseAudioStreamDevice(audio);
+                    }
                     stretch.speed=0;
                     if(advanced && opt.auto_save && !transfer_state(core,app->save_dir,crc,"auto",true))
                         SDL_Log("Background auto save failed");
@@ -362,8 +377,19 @@ static enum Result play(struct mCore *core, struct Frontend *app, Uint32 crc,con
             }
             if(away) {
                 away=false;
+                if(audio && handheld_active()) SDL_ResumeAudioStreamDevice(audio);
                 if(secondary && restore_secondary) SDL_ShowWindow(secondary);
                 deadline=SDL_GetTicksNS();
+            }
+            if (handheld_active() && event.type==SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+                event.gbutton.button==SDL_GAMEPAD_BUTTON_GUIDE && !pack_asking(pack)) {
+                if (visible) {
+                    pack_blur(pack);
+                    visible=false;
+                    keys=(struct Hotkeys){0};
+                    continue;
+                }
+                event=(SDL_Event){.key={.type=SDL_EVENT_KEY_DOWN,.key=SDLK_F1}};
             }
             if(!menu && !pack_asking(pack)) map_pad(&keys,&opt,app->pad,&event);
             // Consent remains modal on the primary display.
@@ -469,6 +495,15 @@ static enum Result play(struct mCore *core, struct Frontend *app, Uint32 crc,con
             SDL_Delay(20);
             continue;
         }
+        if (handheld_active() && !audio && SDL_GetTicks()>=audio_retry) {
+            audio=open_audio(&control);
+            audio_retry=SDL_GetTicks()+3000;
+            if(audio) {
+                stretch.speed=0;
+                control.producing=0;
+                produce(core,&control,control.rate);
+            }
+        }
         unsigned active = keys.actions;
         unsigned edge = consumed_menu ? 0 : keys.edges;
         keys.edges = 0;
@@ -521,7 +556,7 @@ static enum Result play(struct mCore *core, struct Frontend *app, Uint32 crc,con
             stretch.speed=0;
             ra_idle(ra);
             if(!picture_draw(picture,pixels,0,NULL,NULL,false) || !quick_draw(menu,renderer))goto done;
-            SDL_Delay(16);
+            SDL_Delay(handheld_active()?32:16);
             deadline=SDL_GetTicksNS();
             continue;
         }
@@ -541,8 +576,8 @@ static enum Result play(struct mCore *core, struct Frontend *app, Uint32 crc,con
             SDL_SetRenderDrawColor(renderer,0,0,0,255);
             SDL_RenderClear(renderer);
             SDL_RenderTexture(renderer,overlay,NULL,&dst);
-            SDL_RenderPresent(renderer);
-            SDL_Delay(16);
+            if (!frontend_present(renderer)) goto done;
+            SDL_Delay(handheld_active()?32:16);
             deadline=SDL_GetTicksNS();
             continue;
         }
@@ -572,7 +607,7 @@ static enum Result play(struct mCore *core, struct Frontend *app, Uint32 crc,con
                 if(rewind.currentState)mCoreRewindContextDeinit(&rewind);
             }
         }
-        if(opt.actions[4]>=0 && app->pad && !rewind.currentState) mCoreRewindContextInit(&rewind,900,false);
+        if(opt.actions[4]>=0 && app->pad && !rewind.currentState) mCoreRewindContextInit(&rewind,handheld_active()?300:900,false);
         if(edge&4) turbo=!turbo;
         bool rewinding=!consumed_menu && (active&16)!=0;
         bool fast=!rewinding && (opt.toggle?turbo:(active&4)!=0);
@@ -583,7 +618,7 @@ static enum Result play(struct mCore *core, struct Frontend *app, Uint32 crc,con
             if(audio && stretch.speed)SDL_ClearAudioStream(audio);
             stretch.speed=0;
             if(!picture_draw(picture,pixels,touch,es?"Inicio del rebobinado":"Start of rewind",ra,true)) goto done;
-            SDL_Delay(16);
+            SDL_Delay(handheld_active()?32:16);
             deadline=SDL_GetTicksNS();
             continue;
         }
@@ -674,6 +709,15 @@ enum Result run_cartridge(struct Frontend *app, const char *rom, const char *sou
         fprintf(stderr, "Cannot open or identify ROM: %s\n", rom);
         return FAILED;
     }
+    // mGBA's fallback logger writes every BIOS and DMA trace to stdout.
+    // The launcher redirects stdout to the SD card for the entire session.
+    struct mStandardLogger logger = {.logToStdout=true};
+    bool filter_logs = handheld_active() && !mLogGetContext();
+    if (filter_logs) {
+        mStandardLoggerInit(&logger);
+        logger.d.filter->defaultLevels = mLOG_FATAL | mLOG_ERROR;
+        mLogSetDefaultLogger(&logger.d);
+    }
     mCoreInitConfig(core, NULL);
     mCoreConfigSetIntValue(&core->config, "sgb.borders", 0);
     core->reloadConfigOption(core, "sgb.borders", NULL);
@@ -688,5 +732,9 @@ enum Result run_cartridge(struct Frontend *app, const char *rom, const char *sou
     mCoreConfigDeinit(&core->config);
     core->deinit(core);
     mirror_finish(mirror);
+    if (filter_logs) {
+        mLogSetDefaultLogger(NULL);
+        mStandardLoggerDeinit(&logger);
+    }
     return result;
 }
