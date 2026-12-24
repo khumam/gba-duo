@@ -105,6 +105,13 @@ class CompanionTree(
         }
     }
 
+    internal fun backFromPad(): Boolean {
+        val state = Actions.DEFAULT_STATE
+        if (history[state].isNullOrEmpty()) return false
+        perform(listOf(Action.Back(state)))
+        return true
+    }
+
     /**
      * Runs [actions]: from a tap (with the tapped widget's binding [context]) or
      * returned by a script action (no context). UI changes apply at once.

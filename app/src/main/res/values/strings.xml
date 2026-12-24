@@ -89,7 +89,7 @@
     <string name="cheats_unsupported">Skipped %1$d unsupported entries.</string>
     <string name="cheats_rejected">Some enabled cheats couldn\'t be applied.</string>
     <string name="hotkey_quick_menu">Open quick menu</string>
-    <string name="hotkey_companion">Show or hide companion</string>
+    <string name="hotkey_companion">Toggle Companion Focus</string>
     <string name="companion_show">Companion screen</string>
     <string name="hotkey_fast_forward">Fast-forward</string>
     <string name="hotkey_rewind">Rewind (hold)</string>
@@ -389,7 +389,7 @@
     <string name="state_auto">Auto — %s</string>
     <string name="state_before_pack">Before pack changes — %s</string>
     <string name="pack_write_title">Let this pack change the game?</string>
-    <string name="pack_write_message">“%1$s” wants to change %2$s\'s memory when you tap it, for example to equip an item.\n\nA bad change can crash the game or spoil your save. A save state is made first: Load state > Before pack changes takes you back.\n\nYour answer is kept for this pack and game.</string>
+    <string name="pack_write_message">“%1$s” wants to change %2$s\'s memory when you tap it or automatically during gameplay.\n\nA bad change can crash the game or spoil your save. A save state is made first: Load state > Before pack changes takes you back.\n\nYour answer is kept for this pack and game.</string>
     <string name="pack_write_allow">Allow</string>
     <string name="pack_write_deny">Don\'t allow</string>
     <string name="auto_save_title">Auto save</string>
@@ -402,7 +402,7 @@
     <string name="pack_writes_off">Off: packs only read the game</string>
     <string name="pack_writes_on">On: each pack asks first, per game</string>
     <string name="pack_writes_confirm_title">Let packs change games?</string>
-    <string name="pack_writes_confirm">Some companion packs can change a game\'s memory when you tap them, for example to equip an item.\n\nEach pack still asks before its first change in each game, and only acts on your taps. A bad change can crash a game or spoil a save.</string>
+    <string name="pack_writes_confirm">Some companion packs can change a game\'s memory when you tap them, for example to equip an item.\n\nEach pack still asks before its first change in each game, and can also act automatically during gameplay. A bad change can crash a game or spoil a save.</string>
     <string name="pack_writes_turn_on">Turn on</string>
     <string name="pack_modifies_game">can modify the game</string>
     <string name="pack_other_region">other region</string>
@@ -481,4 +481,23 @@
         <item quantity="one">%d pack</item>
         <item quantity="other">%d packs</item>
     </plurals>
+    <string name="sync_retry">Retry save sync</string>
+    <string name="sync_partial">%1$d file(s) could not sync. Retry from the quick menu.</string>
+    <string name="sync_retrying">Retrying save upload…</string>
+    <string name="sync_recovered">Save folder reachable. Newer remote saves load next time.</string>
+    <string name="pad_keyboard">%1$s Type · %2$s Delete · %3$s Shift · %4$s Space · %5$s Done · %6$s Close</string>
+    <string name="game_save_unavailable">Could not open game.sav. Check storage space and permissions before trying again.</string>
+    <string name="pack_backup_failed">Could not save the recovery state or permission. Pack writes are blocked.</string>
+    <string name="pack_consent_failed">Could not store your choice. Writes are blocked for this session.</string>
+    <string name="state_pack_session">Before pack changes this session</string>
+    <string name="state_previous_slot">Previous save in slot %d</string>
+    <string name="state_previous_auto">Previous automatic slot</string>
+    <string name="state_save_ok">State saved</string>
+    <string name="state_save_error">Could not save state. Check available space.</string>
+    <string name="state_load_ok">State loaded</string>
+    <string name="state_load_error">Could not load state. Try a different save.</string>
+    <string name="focus_companion">Companion focus</string>
+    <string name="focus_companion_remap">Companion focus · Select = %1$s</string>
+    <string name="focus_game">Game focus</string>
+    <string name="save_sync_busy">Save sync is still running. Try opening this game again later.</string>
 </resources>

@@ -2,6 +2,9 @@ package com.khumam.gbaduo.player
 
 import android.app.Dialog
 import android.content.Context
+import android.widget.Toast
+import android.os.Handler
+import android.os.Looper
 import com.khumam.gbaduo.R
 import com.khumam.gbaduo.achievements.AchievementList
 import com.khumam.gbaduo.emu.EmuThread
@@ -36,7 +39,10 @@ class QuickMenu(
     private var integerScaling = initialIntegerScaling
     private var dialog: Dialog? = null
 
-    /** Shows the companion over the game; set only when it has no screen of its own (see CompanionOverlay). */
+    /** Resolve this when opening the menu, since a sync can recover during play. */
+    var retrySync: (() -> Unit)? = null
+    var syncFailed: () -> Boolean = { false }
+
     var onShowCompanion: (() -> Unit)? = null
 
     /** True while the menu (or its slot picker) is open; it has input focus then. */
@@ -62,6 +68,9 @@ class QuickMenu(
             add(context.getString(R.string.shader_label, shader.displayName) to ::cycleShader)
             add(context.getString(R.string.tilt_label, tilt.displayName) to ::cycleTiltShift)
             add(context.getString(if (integerScaling) R.string.scale_label_on else R.string.scale_label_off) to ::toggleIntegerScaling)
+            if (syncFailed()) retrySync?.let { retry ->
+                add(context.getString(R.string.sync_retry) to { retry(); emu.paused = false })
+            }
             add(context.getString(R.string.quit) to onQuit)
         }
 
@@ -120,9 +129,30 @@ class QuickMenu(
             paths += it.absolutePath
         }
 
+        if (!save) {
+            fun recovery(label: String, file: java.io.File?) {
+                if (file == null) return
+                labels += "$label — ${df.format(Date(file.lastModified()))}"
+                paths += file.absolutePath
+            }
+            recovery(context.getString(R.string.state_pack_session), states.sessionPack)
+            for (slot in 1..9) recovery(context.getString(R.string.state_previous_slot, slot), states.backup(slot))
+            recovery(context.getString(R.string.state_previous_auto), states.autoBackup)
+        }
+
         val rows = labels.mapIndexed { which, label ->
             label to {
-                emu.requestState(paths[which], save)
+                emu.requestState(paths[which], save) { ok ->
+                    val message = when {
+                        save && ok -> R.string.state_save_ok
+                        save -> R.string.state_save_error
+                        ok -> R.string.state_load_ok
+                        else -> R.string.state_load_error
+                    }
+                    Handler(Looper.getMainLooper()).post {
+                        Toast.makeText(context.applicationContext, message, Toast.LENGTH_SHORT).show()
+                    }
+                }
                 emu.paused = false
             }
         }

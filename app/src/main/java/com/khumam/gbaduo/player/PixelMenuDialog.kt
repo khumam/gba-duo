@@ -20,6 +20,7 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.appcompat.widget.AppCompatTextView
 import androidx.core.widget.doAfterTextChanged
 import com.khumam.gbaduo.library.ui.Fonts
 import com.khumam.gbaduo.library.ui.Pixel
@@ -195,7 +196,7 @@ class PixelMenuDialog(
         override fun getItemId(position: Int) = position.toLong()
 
         override fun getView(position: Int, recycled: View?, parent: ViewGroup): View =
-            (recycled as? TextView ?: menuRow(object : TextView(rowContext) {
+            (recycled as? TextView ?: menuRow(object : AppCompatTextView(rowContext) {
                 // ListView owns focus. Draw its selected row just like a focused Quick Menu row.
                 override fun onCreateDrawableState(extraSpace: Int): IntArray =
                     if (isSelected) mergeDrawableStates(super.onCreateDrawableState(extraSpace + 1), intArrayOf(android.R.attr.state_focused))

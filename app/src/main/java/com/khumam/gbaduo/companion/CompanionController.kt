@@ -7,6 +7,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import com.khumam.gbaduo.companion.ui.CompanionPad
+import com.khumam.gbaduo.companion.ui.LocalCompanionPad
+import com.khumam.gbaduo.companion.ui.PadKeyboard
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -62,12 +66,19 @@ class CompanionController(
     /** The current UI state, or empty when no pack is shown. */
     val uiState: Map<String, Any?> get() = (content as? Content.Pack)?.tree?.ui ?: emptyMap()
 
+    internal val pad = CompanionPad { (content as? Content.Pack)?.tree?.backFromPad() == true }
+
     /** The whole companion screen. */
     @Composable
     fun Content() {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             when (val c = content) {
-                is Content.Pack -> CompanionScreen(c.tree, c.platform, onTextFocus = ::textFocusChanged, screen = c.screen)
+                is Content.Pack -> {
+                    CompositionLocalProvider(LocalCompanionPad provides pad.takeIf { it.active }) {
+                        CompanionScreen(c.tree, c.platform, onTextFocus = ::textFocusChanged, screen = c.screen)
+                    }
+                    PadKeyboard(pad)
+                }
                 is Content.Message -> BasicText(
                     text = c.text,
                     modifier = Modifier.align(Alignment.Center),

@@ -7,6 +7,9 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.core.view.children
 import com.khumam.gbaduo.R
+import com.khumam.gbaduo.companion.CompanionMode
+import com.khumam.gbaduo.companion.CompanionPlacement.Target
+import com.khumam.gbaduo.companion.PackManifest
 import com.khumam.gbaduo.achievements.Achievement
 import com.khumam.gbaduo.achievements.AchievementList
 import com.khumam.gbaduo.emu.AudioOut
@@ -71,6 +74,42 @@ class QuickMenuAchievementsTest {
 
     private fun row(start: String) = dialog().window!!.decorView.views().filterIsInstance<TextView>()
         .firstOrNull { it.text.startsWith(start) }
+
+    @Test fun reconnectingAnInactiveDisplayDisablesPackAndCancelsPendingConsent() {
+        menu { null }
+        val pack = PackManifest("test", "Test", "1", "Test", 1, listOf("TEST"), emptyList(), 5,
+            "layout.json", "main.lua", emptyMap(), gameScriptFile = "game.lua")
+        emu.configurePack(pack)
+        for (mode in listOf(CompanionMode.OFF, CompanionMode.BLANK_ART)) {
+            emu.setCompanionActive(mode.runsPack(Target.Overlay))
+            assertEquals(pack, emu.activePack)
+            emu.awaitingConsent = true
+            emu.setCompanionActive(mode.runsPack(Target.Presentation(1)))
+            assertNull(emu.activePack)
+            assertFalse(emu.awaitingConsent)
+            assertTrue(emu.paused)
+            assertFalse(mode.runsPack(Target.Activity(0)))
+        }
+        emu.setCompanionActive(CompanionMode.ACTIVE.runsPack(Target.Presentation(1)))
+        assertEquals(pack, emu.activePack)
+    }
+
+    @Test fun retryAppearsAfterSyncFailureAndResumesPlay() {
+        val menu = menu { null }
+        val label = activity.getString(R.string.sync_retry)
+        assertNull(row(label))
+        dialog().dismiss()
+        idle()
+        var retries = 0
+        menu.syncFailed = { true }
+        menu.retrySync = { retries++ }
+        menu.show()
+        idle()
+        row(label)!!.performClick()
+        idle()
+        assertEquals(1, retries)
+        assertFalse(emu.paused)
+    }
 
     @Test fun theMenuShowsHowManyAreUnlockedAndOpensTheList() {
         menu { list }

@@ -90,7 +90,7 @@
     <string name="cheats_unsupported">Se omitieron %1$d entradas no compatibles.</string>
     <string name="cheats_rejected">Algunos trucos activados no se pudieron aplicar.</string>
     <string name="hotkey_quick_menu">Abrir menú rápido</string>
-    <string name="hotkey_companion">Mostrar u ocultar companion</string>
+    <string name="hotkey_companion">Alternar control del companion</string>
     <string name="companion_show">Pantalla companion</string>
     <string name="hotkey_fast_forward">Avance rápido</string>
     <string name="hotkey_quick_save">Guardado rápido de estado</string>
@@ -378,7 +378,7 @@
     <string name="state_auto">Auto — %s</string>
     <string name="state_before_pack">Antes de cambios del pack — %s</string>
     <string name="pack_write_title">¿Permitir que este pack cambie el juego?</string>
-    <string name="pack_write_message">«%1$s» quiere cambiar la memoria de %2$s al tocarlo, por ejemplo para equipar un objeto.\n\nUn cambio erróneo puede bloquear el juego o estropear tu partida. Antes se crea un estado guardado: Cargar estado > Antes de cambios del pack te devuelve atrás.\n\nTu respuesta se recuerda para este pack y este juego.</string>
+    <string name="pack_write_message">«%1$s» quiere cambiar la memoria de %2$s al tocarlo o automáticamente durante el juego.\n\nUn cambio erróneo puede bloquear el juego o estropear tu partida. Antes se crea un estado guardado: Cargar estado > Antes de cambios del pack te devuelve atrás.\n\nTu respuesta se recuerda para este pack y este juego.</string>
     <string name="pack_write_allow">Permitir</string>
     <string name="pack_write_deny">No permitir</string>
     <string name="auto_save_title">Guardado automático</string>
@@ -391,7 +391,7 @@
     <string name="pack_writes_off">No: los packs solo leen el juego</string>
     <string name="pack_writes_on">Sí: cada pack pregunta antes, juego a juego</string>
     <string name="pack_writes_confirm_title">¿Permitir que los packs cambien los juegos?</string>
-    <string name="pack_writes_confirm">Algunos packs companion pueden cambiar la memoria de un juego al tocarlos, por ejemplo para equipar un objeto.\n\nCada pack sigue preguntando antes de su primer cambio en cada juego, y solo actúa cuando lo tocas. Un cambio erróneo puede bloquear un juego o estropear una partida.</string>
+    <string name="pack_writes_confirm">Algunos packs companion pueden cambiar la memoria de un juego al tocarlos, por ejemplo para equipar un objeto.\n\nCada pack sigue preguntando antes de su primer cambio en cada juego, y también puede actuar automáticamente durante el juego. Un cambio erróneo puede bloquear un juego o estropear una partida.</string>
     <string name="pack_writes_turn_on">Activar</string>
     <string name="pack_modifies_game">puede modificar el juego</string>
     <string name="pack_other_region">otra región</string>
@@ -486,4 +486,23 @@
     <string name="ra_warning">Aviso</string>
     <string name="rewind_speed">Rebobinado: %dx</string>
     <string name="shelf_no_pack_hint">Juega a este juego sin companion pack.</string>
+    <string name="sync_retry">Reintentar sincronización</string>
+    <string name="sync_partial">No se pudieron sincronizar %1$d archivo(s). Reintenta desde el menú rápido.</string>
+    <string name="sync_retrying">Reintentando subir partidas…</string>
+    <string name="sync_recovered">Carpeta disponible. Las partidas remotas más recientes se cargarán al volver a abrir el juego.</string>
+    <string name="pad_keyboard">%1$s Escribir · %2$s Borrar · %3$s Mayús · %4$s Espacio · %5$s Listo · %6$s Cerrar</string>
+    <string name="game_save_unavailable">No se pudo abrir game.sav. Comprueba el espacio y los permisos antes de volver a intentarlo.</string>
+    <string name="pack_backup_failed">No se pudo guardar el estado de recuperación o el permiso. Se bloquearon las escrituras del pack.</string>
+    <string name="pack_consent_failed">No se pudo guardar tu elección. Se bloquearon las escrituras durante esta sesión.</string>
+    <string name="state_pack_session">Antes de los cambios del pack en esta sesión</string>
+    <string name="state_previous_slot">Guardado anterior de la ranura %d</string>
+    <string name="state_previous_auto">Ranura automática anterior</string>
+    <string name="state_save_ok">Estado guardado</string>
+    <string name="state_save_error">No se pudo guardar el estado. Comprueba el espacio disponible.</string>
+    <string name="state_load_ok">Estado cargado</string>
+    <string name="state_load_error">No se pudo cargar el estado. Prueba con otro guardado.</string>
+    <string name="focus_companion">Control del companion</string>
+    <string name="focus_companion_remap">Control del companion · Select = %1$s</string>
+    <string name="focus_game">Control del juego</string>
+    <string name="save_sync_busy">La sincronización sigue en curso. Intenta abrir el juego más tarde.</string>
 </resources>

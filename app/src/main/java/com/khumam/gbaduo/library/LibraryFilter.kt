@@ -45,7 +45,7 @@ object ShelfFilter {
     ): List<RomEntry> = when (filter) {
         LibraryFilter.All -> entries
         LibraryFilter.Recent -> marks.recent(entries)
-        LibraryFilter.Favorites -> entries.filter { marks.isFavorite(it.fileName) }
+        LibraryFilter.Favorites -> entries.filter { marks.isFavorite(it.libraryKey) }
         LibraryFilter.Packs -> entries.filter { it.gameCode.uppercase() in packCodes }
         is LibraryFilter.OfPlatform -> entries.filter { it.platform == filter.platform }
     }

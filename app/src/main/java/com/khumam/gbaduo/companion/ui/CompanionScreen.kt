@@ -308,9 +308,11 @@ private fun CssNode(node: CompanionNode, tree: CompanionTree, platform: Companio
     // (so e.g. a `list` can grow to its natural, un-clamped height) while still reporting a
     // height clamped to what's actually available to this node's own parent, offsetting the
     // oversized content by scroll position and clipping it to that available viewport.
-    if (style.keyword("overflow") == "auto" || style.keyword("overflow") == "scroll") {
-        modifier = modifier.verticalScroll(rememberScrollState())
+    val scroll = if (style.keyword("overflow") in listOf("auto", "scroll")) rememberScrollState() else null
+    if (tappable && (node.onClick != null || node.input != null || canDrag || canDrop || node.zoom != null || scroll != null)) {
+        modifier = modifier.padTarget(node, tree, scroll)
     }
+    if (scroll != null) modifier = modifier.verticalScroll(scroll)
     node.onClick?.takeIf { tappable }?.let { onClick ->
         val interactions = remember { MutableInteractionSource() }
         val pressed by interactions.collectIsPressedAsState()

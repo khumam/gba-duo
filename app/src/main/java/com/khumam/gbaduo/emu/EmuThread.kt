@@ -13,6 +13,8 @@ import com.khumam.gbaduo.companion.PackVariant
 import com.khumam.gbaduo.companion.RomVersion
 import com.khumam.gbaduo.companion.WideMode
 import com.khumam.gbaduo.companion.WideState
+import com.khumam.gbaduo.storage.StateFiles
+import com.khumam.gbaduo.companion.WritePermission
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
@@ -31,8 +33,9 @@ class EmuThread(
     private val cheatGeneration: Long,
 ) : Thread("gbaduo-emu") {
 
-    @Volatile private var running = false
+    @Volatile private var running = true
     @Volatile var paused = false
+    @Volatile var awaitingConsent = false
 
     /** The game left the foreground: it stops at once, without asking [PauseGate]. */
     @Volatile var away = false
@@ -63,14 +66,34 @@ class EmuThread(
     /** Only until the core has its own copy: a whole ROM (up to 32 MB) shouldn't be held twice. */
     @Volatile private var romBytes: ByteArray? = romBytes
 
-    private val pendingSaveState = java.util.concurrent.atomic.AtomicReference<StateRequest?>(null)
+    private val stateRequests = StateRequests()
+    @Volatile var saveOpenFailed = false
+        private set
     @Volatile var lastStateResult: Boolean? = null
 
     @Volatile var loaded = false
         private set
 
     /** Set by PlayerActivity once a pack is assigned; null means no companion data to compute. */
-    @Volatile var activePack: PackManifest? = null
+    @Volatile private var configuredPack: PackManifest? = null
+    @Volatile private var companionEnabled = true
+    val activePack: PackManifest? get() = if (companionEnabled) configuredPack else null
+
+    fun configurePack(pack: PackManifest) {
+        configuredPack = pack
+        requestSnapshot()
+    }
+
+    /** Changes are consumed on the emulator thread, including while the game is paused. */
+    fun setCompanionActive(active: Boolean) {
+        companionEnabled = active
+        if (!active) {
+            pendingCalls.clear()
+            consentAsked = false
+            awaitingConsent = false
+        }
+        requestSnapshot()
+    }
 
     /** Must be set alongside [activePack] — where its `manifest.scriptFile` (if any) lives. */
     @Volatile var activePackDir: File? = null
@@ -116,7 +139,10 @@ class EmuThread(
         private set
 
     /** Set by PlayerActivity with the pack; see [answerWriteConsent]. */
-    @Volatile var writeAccess = WriteAccess.NONE
+    private val writeGuard = PackWriteGuard()
+    private val writeAccess get() = writeGuard.access
+    val preparingWrite get() = writeGuard.pending
+    @Volatile var onSafetyFailure: (() -> Unit)? = null
 
     /**
      * Called on this thread, once, when an action is waiting for the player to allow
@@ -125,9 +151,6 @@ class EmuThread(
     @Volatile var onWriteConsentNeeded: (() -> Unit)? = null
 
     @Volatile private var consentAsked = false
-
-    /** A save state to write right before the first allowed action runs (see [answerWriteConsent]). */
-    @Volatile private var safetyStatePath: String? = null
 
     /**
      * Called on this thread when the game's save data may have changed on disk: the
@@ -185,8 +208,18 @@ class EmuThread(
         // feeds) from being pushed onto a slow core or behind other threads. Same level Android gives display work.
         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY) }
         try {
-            play()
+            if (running) play()
         } finally {
+            stateRequests.cancelRemaining()
+            if (loaded) {
+                gameView.frameBuffer = null
+                LuaScript.unload()
+                NativeCore.unloadGameScript()
+                runCatching { audioOut.stop() }
+                RetroAchievements.gameStopped()
+                NativeCore.unload()
+            }
+            audioOut.release()
             snapshotWorker.shutdown() // a snapshot already queued still reaches the screen
             onStopped?.invoke()
         }
@@ -201,7 +234,6 @@ class EmuThread(
         gameView.setVideoSize(NativeCore.videoWidth(), NativeCore.videoHeight())
         gameView.frameBuffer = NativeCore.videoBuffer()
         audioOut.start()
-        running = true
         loadAutoState()
         if (!enforceCheatLock()) applyCheats()
         rewindOn = rewindEnabled && !hardcore
@@ -213,14 +245,25 @@ class EmuThread(
         var wasRewinding = false
         while (running) {
             enforceCheatLock()
-            if (autoSaveRequested) writeAutoState()
-            if (away || pauseGate.pauseNow(paused)) {
+            stateRequests.service(::performState)
+            if (activePack != null) writeGuard.resolve { ok ->
+                writePermission = if (ok) WritePermission.ALLOWED else WritePermission.DENIED
+                if (!ok) {
+                    pendingCalls.clear()
+                    onSafetyFailure?.invoke()
+                }
+                requestSnapshot()
+            }
+            if (autoSaveRequested && framesRun > 0) writeAutoState()
+            if (away || pauseGate.pauseNow(paused || awaitingConsent)) {
                 if (!audioPaused) {
                     audioPaused = true
                     audioOut.pause() // what is queued waits for the game instead of playing on after it stopped
                 }
                 // Taps on the companion screen still get their data while the game is paused.
-                if (snapshotRequested) serviceCompanion(activePack)
+                val pack = activePack
+                syncGameScriptForPack(pack)
+                if (snapshotRequested) serviceCompanion(pack)
                 RetroAchievements.paused()
                 Thread.sleep(16)
                 nextFrameAt = System.nanoTime()
@@ -230,7 +273,6 @@ class EmuThread(
                 audioPaused = false
                 if (!wasRewinding) audioOut.resume() // still rewinding: the speaker stays quiet until it ends
             }
-            servicePendingStateRequest()
 
             // Rewinding plays each earlier frame forward again; its sound is that frame's, so it is dropped.
             val rewinding = rewindOn && input.rewind()
@@ -262,7 +304,7 @@ class EmuThread(
                     return@repeat
                 }
                 if (rewindOn) NativeCore.rewindPush()
-                val allowPackConfirm = GameScriptAccess.mayWrite(GameScriptAccess.effective(writeAccess, hardcore))
+                val allowPackConfirm = activePack != null && GameScriptAccess.mayWrite(GameScriptAccess.effective(writeAccess, hardcore))
                 NativeCore.runFrame(input.keys(), allowPackConfirm)
                 framesRun++
                 runGameFrame()
@@ -288,12 +330,8 @@ class EmuThread(
             }
         }
 
-        writeAutoState() // before the core is unloaded
-        LuaScript.unload()
-        NativeCore.unloadGameScript()
-        audioOut.stop()
-        RetroAchievements.gameStopped()
-        NativeCore.unload()
+        while (stateRequests.service(::performState)) Unit
+        if (framesRun > 0) writeAutoState() // never replace a save on a cancelled startup
     }
 
     /**
@@ -335,7 +373,9 @@ class EmuThread(
     private fun loadCore(): Boolean {
         val rom = romBytes ?: return false
         romBytes = null
-        return NativeCore.load(rom, savePath)
+        val result = NativeCore.load(rom, savePath)
+        saveOpenFailed = result == NativeCore.SAVE_ERROR
+        return result == NativeCore.LOADED
     }
 
     private fun applyCheats() {
@@ -375,10 +415,10 @@ class EmuThread(
                     LuaScript.setUi(uiState)
                 }
                 val access = GameScriptAccess.effective(writeAccess, hardcore)
-                while (true) {
+                while (pack === activePack) {
                     if (access == WriteAccess.ASK) {
                         // The pack may write: nothing runs until the player has answered.
-                        if (pendingCalls.isNotEmpty() && !consentAsked) {
+                        if (!writeGuard.pending && pendingCalls.isNotEmpty() && !consentAsked) {
                             consentAsked = true
                             onWriteConsentNeeded?.invoke()
                         }
@@ -386,7 +426,6 @@ class EmuThread(
                     }
                     val (name, args) = pendingCalls.poll() ?: break
                     val mayWrite = GameScriptAccess.mayWrite(access)
-                    if (mayWrite) saveSafetyState()
                     val result = LuaScript.call(name, args, mayWrite)
                     if (result != null) {
                         onActionResult?.invoke(result)
@@ -436,20 +475,26 @@ class EmuThread(
         snapshotRequested = true
     }
 
-    /**
-     * Thread-safe: the player's answer to [onWriteConsentNeeded]; runs the actions that
-     * were waiting. With [safetyState], a save state is written there first, on this
-     * thread, before the pack's first write can happen (even while the game is paused).
-     */
-    fun answerWriteConsent(access: WriteAccess, safetyState: String? = null) {
-        safetyStatePath = safetyState
-        writeAccess = access
+    /** One path for remembered grants and new answers. Never publish ALLOWED before
+     * the rollback state, and for new grants the preference, are both on disk. */
+    fun answerWriteConsent(access: WriteAccess, safetyState: (() -> File)? = null, remember: () -> Unit = {}) {
+        if (access == WriteAccess.ALLOWED) {
+            val target = requireNotNull(safetyState)
+            writeGuard.request(access) {
+                if (hardcore || !StateFiles.write(target(), NativeCore.serializeState())) false
+                else {
+                    remember()
+                    true
+                }
+            }
+        } else writeGuard.request(access)
         consentAsked = false
         snapshotRequested = true
     }
 
     /** Thread-safe: queues a call to the script's `actions.<name>(args...)`, run before the next snapshot. */
     fun callAction(name: String, args: List<Any?>) {
+        if (activePack == null) return
         pendingCalls += name to args
         snapshotRequested = true
     }
@@ -579,14 +624,13 @@ class EmuThread(
     /** After each emulated frame: game.lua's `frame()`, which may change the game once the player has allowed it. */
     private fun runGameFrame() {
         syncGameScriptForPack(activePack)
-        if (!gameFrameHook) return
+        if (!gameFrameHook || activePack == null) return
         val access = GameScriptAccess.effective(writeAccess, hardcore)
-        if (GameScriptAccess.needsConsent(access, hasFrameHook = true, alreadyAsked = consentAsked)) {
+        if (!writeGuard.pending && GameScriptAccess.needsConsent(access, hasFrameHook = true, alreadyAsked = consentAsked)) {
             consentAsked = true
             onWriteConsentNeeded?.invoke()
         }
         val mayWrite = GameScriptAccess.mayWrite(access)
-        if (mayWrite) saveSafetyState()
         val width = NativeCore.videoWidth()
         val height = NativeCore.videoHeight()
         val left = ((width - GBA_FRAME_WIDTH) / 2).coerceAtLeast(0)
@@ -606,44 +650,33 @@ class EmuThread(
     private fun writeAutoState() {
         autoSaveRequested = false
         val path = autoSavePath?.takeIf { !hardcore } ?: return
-        val target = File(path)
-        val temp = File("$path.tmp")
-        target.parentFile?.mkdirs()
-        if (NativeCore.saveState(temp.absolutePath) && temp.renameTo(target)) return
-        temp.delete()
-        Log.w(TAG, "could not save the auto state")
+        if (!StateFiles.write(File(path), NativeCore.serializeState())) Log.w(TAG, "could not save the auto state")
     }
 
-    private fun saveSafetyState() {
-        val path = safetyStatePath ?: return
-        safetyStatePath = null
-        File(path).parentFile?.mkdirs()
-        if (NativeCore.saveState(path)) onSaveDataChanged?.invoke()
-        else Log.w(TAG, "could not save the state before the pack's first write")
-    }
-
-    private class StateRequest(val path: String, val save: Boolean, val onDone: ((Boolean) -> Unit)?)
-
-    /** Thread-safe; services the request on the emu thread between frames. [onDone] runs there with the core's result. */
+    /** Completed on the emulator thread, or rejected immediately when full/closing. */
     fun requestState(path: String, save: Boolean, onDone: ((Boolean) -> Unit)? = null) {
-        pendingSaveState.set(StateRequest(path, save, onDone))
+        stateRequests.submit(path, save) { ok ->
+            try { onDone?.invoke(ok) } catch (e: Exception) { Log.w(TAG, "State callback failed", e) }
+        }
     }
 
-    private fun servicePendingStateRequest() {
-        val request = pendingSaveState.getAndSet(null) ?: return
-        if (hardcore) { // the menus and hotkeys already refuse; this is the backstop
-            request.onDone?.invoke(false)
-            return
-        }
-        val (path, save) = request.path to request.save
-        val ok = if (save) NativeCore.saveState(path) else NativeCore.loadState(path)
+    private fun performState(path: String, save: Boolean): Boolean {
+        if (hardcore) return false
+        val ok = if (save) StateFiles.write(File(path), NativeCore.serializeState(), keepPrevious = true)
+            else NativeCore.loadState(path)
         lastStateResult = ok
         if (save && ok) onSaveDataChanged?.invoke()
-        if (!save && ok) RetroAchievements.timeJumped()
-        request.onDone?.invoke(ok)
+        if (!save && ok) {
+            // A restored slot starts a new timeline. Never rewind into the previous one.
+            if (rewindOn) NativeCore.setRewind(REWIND_FRAMES)
+            RetroAchievements.timeJumped()
+            requestSnapshot()
+        }
+        return ok
     }
 
     fun shutdown() {
+        stateRequests.close()
         running = false
     }
 

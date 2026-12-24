@@ -14,7 +14,7 @@ import kotlin.math.min
  *
  * Packs are laid out for the Thor's second screen, so the companion keeps that screen's shape
  * ([SCREEN_WIDTH] x [SCREEN_HEIGHT]), as big as fits and centred, with the game dimmed around it. A tap on the dimmed
- * part calls [onDismiss]. Touch only: the controller stays with the game's window, which decides what its buttons do
+ * part calls [onDismiss]. The game window routes controller input to the pack
  * while this is up. Only a pack's text field takes focus (to type into it); Compose asks for it when one is tapped.
  */
 internal class CompanionOverlay(
@@ -65,6 +65,10 @@ internal class CompanionOverlay(
 
     /** Disposes the companion's composition; call when the game goes away. */
     fun destroy() {
+        if (rootView.findViewTreeLifecycleOwner() === owner) {
+            rootView.setViewTreeLifecycleOwner(null)
+            rootView.setViewTreeSavedStateRegistryOwner(null)
+        }
         owner.destroy()
     }
 

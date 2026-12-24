@@ -4,26 +4,48 @@ import android.content.Context
 import org.json.JSONObject
 
 /**
- * What the player has marked on their games, by library file name: [favorites], and when each
+ * What the player has marked on their games, by [RomEntry.libraryKey]: [favorites], and when each
  * game was last played ([played], epoch millis) for the Recent filter. Pure; [GameMarksStore] keeps it.
  */
 data class GameMarks(
     val favorites: Set<String> = emptySet(),
     val played: Map<String, Long> = emptyMap(),
 ) {
-    fun isFavorite(fileName: String) = fileName in favorites
+    fun isFavorite(key: String) = key in favorites
 
-    fun withFavorite(fileName: String, on: Boolean) = copy(favorites = if (on) favorites + fileName else favorites - fileName)
+    fun withFavorite(key: String, on: Boolean) = copy(favorites = if (on) favorites + key else favorites - key)
 
-    /** Notes [fileName] played at [now]; only the [MAX_RECENT] newest are kept. */
-    fun withPlayed(fileName: String, now: Long): GameMarks {
-        val next = (played + (fileName to now)).entries.sortedByDescending { it.value }.take(MAX_RECENT)
+    /** Notes [key] played at [now]; only the [MAX_RECENT] newest are kept. */
+    fun withPlayed(key: String, now: Long): GameMarks {
+        val next = (played + (key to now)).entries.sortedByDescending { it.value }.take(MAX_RECENT)
         return copy(played = next.associate { it.key to it.value })
+    }
+
+    /** Old releases marked every matching filename. Preserve those visible marks once,
+     * then allow each document to be edited independently. Keep offline names for later. */
+    fun migrate(entries: List<RomEntry>): GameMarks {
+        val oldNames = (favorites + played.keys).filterNot { '/' in it }.toSet()
+        if (oldNames.isEmpty()) return this
+        val matches = entries.filter { it.fileName in oldNames && it.uri != null }.groupBy { it.fileName }
+        if (matches.isEmpty()) return this
+        val stars = favorites.toMutableSet()
+        val times = played.toMutableMap()
+        for ((name, games) in matches) {
+            val starred = stars.remove(name)
+            val time = times.remove(name)
+            for (game in games) {
+                val key = game.libraryKey
+                if (starred) stars.add(key)
+                if (time != null) times[key] = maxOf(time, times[key] ?: time)
+            }
+        }
+        return GameMarks(stars, times.entries.sortedByDescending { it.value }.take(MAX_RECENT)
+            .associate { it.key to it.value })
     }
 
     /** Games played before, newest first. */
     fun recent(entries: List<RomEntry>): List<RomEntry> =
-        entries.filter { it.fileName in played }.sortedByDescending { played[it.fileName] }
+        entries.filter { it.libraryKey in played }.sortedByDescending { played[it.libraryKey] }
 
     companion object {
         const val MAX_RECENT = 20
@@ -46,6 +68,13 @@ object GameMarksStore {
         return GameMarks(favorites, played)
     }
 
+    fun loadForShelf(context: Context, entries: List<RomEntry>): GameMarks {
+        val old = load(context)
+        val migrated = old.migrate(entries)
+        if (old != migrated) save(context, migrated)
+        return migrated
+    }
+
     private fun save(context: Context, marks: GameMarks) {
         val played = JSONObject().also { json -> marks.played.forEach { (name, at) -> json.put(name, at) } }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
@@ -54,12 +83,12 @@ object GameMarksStore {
             .apply()
     }
 
-    fun setFavorite(context: Context, fileName: String, on: Boolean): GameMarks =
-        load(context).withFavorite(fileName, on).also { save(context, it) }
+    fun setFavorite(context: Context, key: String, on: Boolean): GameMarks =
+        load(context).withFavorite(key, on).also { save(context, it) }
 
     /** Called when a game starts, from the shelf or from outside the app. */
-    fun recordPlayed(context: Context, fileName: String, now: Long = System.currentTimeMillis()) {
-        save(context, load(context).withPlayed(fileName, now))
+    fun recordPlayed(context: Context, key: String, now: Long = System.currentTimeMillis()) {
+        save(context, load(context).withPlayed(key, now))
     }
 
     private const val KEY_PLAYTIME = "playtime_ms"

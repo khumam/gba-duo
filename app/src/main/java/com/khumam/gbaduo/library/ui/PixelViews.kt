@@ -10,7 +10,7 @@ import android.text.TextUtils
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.View
-import android.widget.TextView
+import androidx.appcompat.widget.AppCompatTextView
 import androidx.core.content.res.ResourcesCompat
 import com.khumam.gbaduo.R
 
@@ -41,7 +41,7 @@ object Fonts {
 class PixelButton @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
-) : TextView(context, attrs) {
+) : AppCompatTextView(context, attrs) {
 
     val box = PixelBoxDrawable(context, Pixel.YELLOW, shadowDp = 4f)
 

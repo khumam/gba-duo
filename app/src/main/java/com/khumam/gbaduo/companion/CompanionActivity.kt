@@ -36,6 +36,7 @@ class CompanionActivity : Activity() {
     }
 
     private val owner = ComposeHostOwner()
+    private val textFocus: (Boolean) -> Unit = { editing -> window.setTextEntry(editing) }
     private var session: Session? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,7 +50,7 @@ class CompanionActivity : Activity() {
         s.activity = this
         window.setUpForCompanion()
         if (s.controller != null) {
-            s.controller.onTextFocus = { editing -> window.setTextEntry(editing) }
+            s.controller.onTextFocus = textFocus
             setContentView(companionView(this, owner, s.controller))
         } else {
             setContentView(s.blank?.invoke(this) ?: View(this))
@@ -76,7 +77,7 @@ class CompanionActivity : Activity() {
         session?.onKey?.invoke(event) == true || super.dispatchKeyEvent(event)
 
     override fun onDestroy() {
-        session?.controller?.onTextFocus = {}
+        session?.controller?.let { if (it.onTextFocus === textFocus) it.onTextFocus = {} }
         owner.destroy()
         session?.let { if (it.activity === this) it.activity = null }
         super.onDestroy()
