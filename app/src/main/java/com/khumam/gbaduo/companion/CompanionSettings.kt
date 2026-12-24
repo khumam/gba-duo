@@ -17,6 +17,9 @@ enum class CompanionMode(val id: String) {
     ACTIVE("active"),
     ;
 
+    fun runsPack(target: CompanionPlacement.Target): Boolean =
+        target == CompanionPlacement.Target.Overlay || this == ACTIVE
+
     companion object {
         fun byId(id: String?): CompanionMode = entries.firstOrNull { it.id == id } ?: ACTIVE
     }

@@ -39,6 +39,10 @@ class GameStorage private constructor(val dir: File) {
      * copied to the save folder).
      */
     val beforePackWriteState: File get() = File(statesDir, "before-pack-write.ss")
+    // Keep the original rollback point across sessions, even for grants from older versions.
+    val sessionPackState: File get() = File(statesDir, "before-pack-session.ss")
+    fun safetyTarget(): File =
+        if (beforePackWriteState.length() > 0) sessionPackState else beforePackWriteState
 
     /**
      * The player's answer to "let pack [packId] change this game?": true, false, or null
@@ -60,11 +64,8 @@ class GameStorage private constructor(val dir: File) {
         val json = runCatching { JSONObject(consentFile.readText()) }.getOrNull() ?: JSONObject()
         val packs = json.optJSONObject(MEMORY_WRITE) ?: JSONObject().also { json.put(MEMORY_WRITE, it) }
         packs.put(packId, JSONObject().put(ALLOWED, allowed).put(FINGERPRINT, fingerprint))
-        val tmp = File(dir, "consent.json.tmp")
-        tmp.writeText(json.toString())
-        if (!tmp.renameTo(consentFile)) {
-            consentFile.delete()
-            tmp.renameTo(consentFile)
+        if (!StateFiles.write(consentFile, json.toString().toByteArray())) {
+            throw java.io.IOException("Could not save pack permission")
         }
     }
 

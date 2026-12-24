@@ -37,9 +37,8 @@
              here: the ROM comes as the intent's data or a rom/ROM/path/file
              extra, and this hands it to the player and finishes (see
              LaunchActivity). The VIEW filter is for "Open with" and launchers
-             that pick a handler by file: mimeType + pathPattern matches both
-             content:// and file:// URIs, scheme-less on purpose since
-             android:scheme without android:host matches nothing. -->
+             that pick a handler by file: LaunchIntentResolver validates the file
+             extension case-insensitively, including .7z and names with multiple dots. -->
         <activity
             android:name=".library.LaunchActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
@@ -52,10 +51,9 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:mimeType="*/*" android:pathPattern=".*\\.gba" />
-                <data android:mimeType="*/*" android:pathPattern=".*\\.gb" />
-                <data android:mimeType="*/*" android:pathPattern=".*\\.gbc" />
-                <data android:mimeType="*/*" android:pathPattern=".*\\.zip" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
 

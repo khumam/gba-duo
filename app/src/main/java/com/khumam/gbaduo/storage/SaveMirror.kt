@@ -2,8 +2,12 @@ package com.khumam.gbaduo.storage
 
 import android.content.Context
 import android.util.Log
-import java.util.concurrent.ExecutorService
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -28,12 +32,26 @@ class SaveMirror private constructor(
     /** Called once per session, on a background thread, if the folder can't be reached. */
     @Volatile var onUnavailable: (() -> Unit)? = null
 
-    private val executor: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "gbaduo-save-mirror") }
+    private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "gbaduo-save-mirror") }
     private val outQueued = AtomicBoolean(false)
-    private val warned = AtomicBoolean(false)
+    @Volatile var onPartialFailure: ((Int) -> Unit)? = null
+    @Volatile var onRecovered: (() -> Unit)? = null
+    @Volatile var failed = false
+        private set
 
     /** Blocking. False when the folder couldn't be reached (the private copy is used as is). */
-    fun syncIn(): Boolean = run(SaveSync.Direction.BOTH)
+    fun syncIn(): Boolean {
+        var ok = false
+        // A provider may ignore interruptions. Keep ownership until it actually returns.
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            pending.schedule(storage.dir, worker) { ok = run(SaveSync.Direction.BOTH) }
+        } finally {
+            worker.shutdown()
+        }
+        awaitIdle(storage)
+        return ok
+    }
 
     /** Copies changes out soon, off the caller's thread. */
     fun requestOut() {
@@ -46,32 +64,48 @@ class SaveMirror private constructor(
         }.onFailure { outQueued.set(false) }
     }
 
-    /** One last copy out, then the thread stops. Waits up to [waitMs] for it. */
-    fun finish(waitMs: Long = 3000) {
-        runCatching { executor.execute { run(SaveSync.Direction.OUT) } }
-        executor.shutdown()
-        runCatching { executor.awaitTermination(waitMs, TimeUnit.MILLISECONDS) }
+    /** A user retry must report its own result even if a scheduled copy also failed. */
+    fun retryOut() {
+        try {
+            executor.execute { run(SaveSync.Direction.OUT, userRetry = true) }
+        } catch (_: RejectedExecutionException) {
+            // The session has already queued its final upload and shut down.
+        }
     }
 
-    private fun run(direction: SaveSync.Direction): Boolean {
-        val root = SaveFolder.open(context)
-        if (root == null) {
-            if (warned.compareAndSet(false, true)) onUnavailable?.invoke()
-            return false
-        }
-        val result = runCatching { SaveLibrary.syncGame(storage, root, rootId, direction, romFileName) }
-            .onFailure { Log.w(TAG, "sync failed", it) }.getOrNull()
+    /** Queue behind existing uploads before the emulation thread exits. A different
+     * game can start immediately. The same game must wait before touching its files. */
+    fun finish() {
+        pending.schedule(storage.dir, executor) { run(SaveSync.Direction.OUT) }
+        executor.shutdown()
+    }
+
+    private fun run(direction: SaveSync.Direction, userRetry: Boolean = false): Boolean {
+        val result = runCatching {
+            val root = SaveFolder.open(context) ?: return@runCatching null
+            SaveLibrary.syncGame(storage, root, rootId, direction, romFileName)
+        }.onFailure { Log.w(TAG, "sync failed", it) }.getOrNull()
+        val previous = failed
+        failed = result?.ok != true
         if (result == null) {
-            if (warned.compareAndSet(false, true)) onUnavailable?.invoke()
+            if (userRetry || !previous) onUnavailable?.invoke()
             return false
         }
-        if (!result.ok) Log.w(TAG, "not synced: ${result.failed}")
+        if (!result.ok) {
+            Log.w(TAG, "not synced: ${result.failed}")
+            if (userRetry || !previous) onPartialFailure?.invoke(result.failed.size)
+        } else if (userRetry || previous) onRecovered?.invoke()
         if (result.conflicts.isNotEmpty()) Log.i(TAG, "conflicts kept as copies: ${result.conflicts}")
         return result.ok
     }
 
     companion object {
         private const val TAG = "SaveMirror"
+        private val pending = PendingSaveSync()
+
+        internal fun awaitIdle(storage: GameStorage) {
+            if (!pending.awaitIdle(storage.dir, 8000)) throw SaveSyncBusy()
+        }
 
         /** A mirror for this game, or null when no save folder is set. */
         fun forGame(context: Context, storage: GameStorage, romFileName: String): SaveMirror? {
@@ -79,4 +113,33 @@ class SaveMirror private constructor(
             return SaveMirror(context.applicationContext, storage, uri.toString(), romFileName)
         }
     }
+}
+
+internal class SaveSyncBusy : Exception("Save folder still syncing")
+
+/** Player launches are serialized. A timeout stops the launch, never the provider write. */
+internal class PendingSaveSync {
+    private val work = ConcurrentHashMap<File, CountDownLatch>()
+
+    fun schedule(dir: File, executor: Executor, sync: () -> Unit) {
+        val done = CountDownLatch(1)
+        check(work.putIfAbsent(dir, done) == null) { "Overlapping save sync" }
+        try {
+            executor.execute {
+                try {
+                    sync()
+                } finally {
+                    work.remove(dir, done)
+                    done.countDown()
+                }
+            }
+        } catch (e: RejectedExecutionException) {
+            work.remove(dir, done)
+            done.countDown()
+            throw e
+        }
+    }
+
+    fun awaitIdle(dir: File, timeoutMs: Long): Boolean =
+        work[dir]?.await(timeoutMs, TimeUnit.MILLISECONDS) ?: true
 }

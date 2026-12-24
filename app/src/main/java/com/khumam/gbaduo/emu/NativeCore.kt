@@ -13,8 +13,11 @@ object NativeCore {
 
     external fun selfTest(): Boolean
 
-    /** Loads [rom] bytes and attaches/creates SRAM at [savePath]. False on failure (bad ROM). */
-    external fun load(rom: ByteArray, savePath: String): Boolean
+    const val SAVE_ERROR = -1
+    const val LOADED = 1
+
+    /** Zero for a bad ROM, SAVE_ERROR for an unavailable save, LOADED on success. */
+    external fun load(rom: ByteArray, savePath: String): Int
 
     /** Runs one frame with the given key bitmask (see [GbaKeys]; GB/GBC ignore L and R). */
     external fun runFrame(keys: Int, allowPackConfirm: Boolean)
@@ -76,7 +79,7 @@ object NativeCore {
     /** Between frames: the rate [audio] delivers samples at (the speaker's rate, nudged by AudioOut's rate control). */
     external fun setAudioRate(rate: Double)
 
-    external fun saveState(path: String): Boolean
+    external fun serializeState(): ByteArray?
     external fun loadState(path: String): Boolean
 
     /**

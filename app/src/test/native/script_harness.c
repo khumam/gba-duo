@@ -11,6 +11,7 @@
 #include "fake_bus.h"
 #include "script.h"
 
+bool gbaduo_test_instruction_limit = false;
 static int failures = 0;
 static int checks = 0;
 
@@ -223,7 +224,9 @@ static void window_closes_after_an_error(void) {
 static void window_closes_after_the_instruction_budget(void) {
     fake_reset(GBADUO_BUS_GBA);
     load_with(0, 0, 1);
+    gbaduo_test_instruction_limit = true;
     char* r = action("spin", 1);
+    gbaduo_test_instruction_limit = false;
     CHECK(r == NULL);
     CHECK(strstr(gbaduo_script_last_error(), "instruction budget") != NULL);
     CHECK(!gbaduo_script_writes_open());

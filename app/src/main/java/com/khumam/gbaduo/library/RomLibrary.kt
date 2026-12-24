@@ -19,10 +19,26 @@ data class RomEntry(
     val size: Long = 0,
     val lastModified: Long = 0,
 ) {
+    // A document opened directly and the same document under a SAF tree share a key.
+    val libraryKey: String = uri?.let(::documentKey) ?: fileName
+
     /** Pre-GameStorage save name; still used to find old saves to migrate. */
     fun saveFileName(): String = LegacyMigration.legacySaveName(fileName)
 
     companion object {
+        fun documentKey(uri: Uri): String {
+            if (uri.scheme == ContentResolver.SCHEME_CONTENT) {
+                val authority = uri.authority ?: return uri.toString()
+                val id = try {
+                    DocumentsContract.getDocumentId(uri)
+                } catch (_: IllegalArgumentException) {
+                    null // Other content providers have no SAF document ID.
+                }
+                if (id != null) return DocumentsContract.buildDocumentUri(authority, id).toString()
+            }
+            return uri.toString()
+        }
+
         /** [header] should be [RomHeader.SIZE] bytes of the ROM's start (shorter still parses GBA). */
         fun fromHeader(fileName: String, header: ByteArray, uri: Uri? = null): RomEntry {
             val parsed = RomHeader.parse(fileName, header)
@@ -86,7 +102,7 @@ class RomLibrary(private val context: Context) {
         var complete = true
         val files = folders.flatMap { tree ->
             runCatching { collectRomFiles(resolver, tree) { complete = false } }.getOrElse { complete = false; emptyList() }
-        }.distinctBy { it.uri.toString() }
+        }.distinctBy { RomEntry.documentKey(it.uri) }
         val entries = files.withIndex().mapNotNull { (i, file) ->
             // A first scan of a big card is slow: keep what is read, in case the player leaves before it ends.
             if (i % SAVE_EVERY == SAVE_EVERY - 1) index.save()

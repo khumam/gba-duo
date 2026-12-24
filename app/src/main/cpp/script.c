@@ -153,6 +153,11 @@ static void start_budget(long instructions, long ms) {
     g_script.instructionsLeft = instructions;
     g_script.instructionBudget = instructions;
     clock_gettime(CLOCK_MONOTONIC, &g_script.deadline);
+#ifdef GBADUO_TEST_CLOCK
+    // The sanitizer harness can isolate the instruction limit from scheduler stalls.
+    extern bool gbaduo_test_instruction_limit;
+    if (gbaduo_test_instruction_limit) ms = 5000;
+#endif
     g_script.deadline.tv_sec += ms / 1000;
     g_script.deadline.tv_nsec += (ms % 1000) * 1000000L;
     if (g_script.deadline.tv_nsec >= 1000000000L) {

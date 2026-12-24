@@ -123,7 +123,7 @@ void gbaduo_bus_write8(uint32_t address, uint8_t value) {
     }
 }
 
-JNIEXPORT jboolean JNICALL
+JNIEXPORT jint JNICALL
 Java_com_khumam_gbaduo_emu_NativeCore_load(JNIEnv* env, jobject thiz, jbyteArray rom, jstring savePath) {
     if (g_state.core) {
         return JNI_FALSE;
@@ -184,10 +184,19 @@ Java_com_khumam_gbaduo_emu_NativeCore_load(JNIEnv* env, jobject thiz, jbyteArray
     }
 
     const char* savePathChars = (*env)->GetStringUTFChars(env, savePath, NULL);
-    struct VFile* saveFile = VFileOpen(savePathChars, O_RDWR | O_CREAT);
-    (*env)->ReleaseStringUTFChars(env, savePath, savePathChars);
-    if (saveFile) {
-        core->loadSave(core, saveFile);
+    struct VFile* saveFile = NULL;
+    if (savePathChars) {
+        saveFile = VFileOpen(savePathChars, O_RDWR | O_CREAT);
+        (*env)->ReleaseStringUTFChars(env, savePath, savePathChars);
+    }
+    // Both GB and GBA take ownership of the VFile in loadSave.
+    if (!saveFile || !core->loadSave(core, saveFile)) {
+        LOGE("Could not attach game.sav");
+        mCoreConfigDeinit(&core->config);
+        core->deinit(core);
+        free(videoBuffer);
+        free(romBuffer);
+        return -1; // NativeCore.SAVE_ERROR
     }
 
     core->reset(core);
@@ -525,22 +534,27 @@ Java_com_khumam_gbaduo_emu_NativeCore_audio(JNIEnv* env, jobject thiz, jshortArr
     return available;
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_khumam_gbaduo_emu_NativeCore_saveState(JNIEnv* env, jobject thiz, jstring path) {
-    if (!g_state.core) {
-        return JNI_FALSE;
+// Keep the existing mGBA format and flags. Serialize in memory so a full disk cannot
+// interrupt a writable shared mapping. Kotlin checks the file write and sync before renaming.
+JNIEXPORT jbyteArray JNICALL
+Java_com_khumam_gbaduo_emu_NativeCore_serializeState(JNIEnv* env, jobject thiz) {
+    if (!g_state.core) return NULL;
+    struct VFile* vf = VFileMemChunk(NULL, 0);
+    if (!vf) return NULL;
+    jbyteArray result = NULL;
+    if (mCoreSaveStateNamed(g_state.core, vf, SAVESTATE_SAVEDATA | SAVESTATE_RTC)) {
+        ssize_t size = vf->size(vf);
+        if (size > 0 && size <= INT32_MAX && (size_t) size >= g_state.core->stateSize(g_state.core)) {
+            void* data = vf->map(vf, (size_t) size, MAP_READ);
+            if (data) {
+                result = (*env)->NewByteArray(env, (jsize) size);
+                if (result) (*env)->SetByteArrayRegion(env, result, 0, (jsize) size, data);
+                vf->unmap(vf, data, (size_t) size);
+            }
+        }
     }
-    const char* pathChars = (*env)->GetStringUTFChars(env, path, NULL);
-    // mCoreSaveStateNamed mmaps the file PROT_WRITE|MAP_SHARED, which requires
-    // the fd to be opened O_RDWR (O_WRONLY is not sufficient for mmap writes).
-    struct VFile* vf = VFileOpen(pathChars, O_RDWR | O_CREAT | O_TRUNC);
-    (*env)->ReleaseStringUTFChars(env, path, pathChars);
-    if (!vf) {
-        return JNI_FALSE;
-    }
-    bool ok = mCoreSaveStateNamed(g_state.core, vf, SAVESTATE_SAVEDATA | SAVESTATE_RTC);
     vf->close(vf);
-    return ok ? JNI_TRUE : JNI_FALSE;
+    return result;
 }
 
 JNIEXPORT jboolean JNICALL

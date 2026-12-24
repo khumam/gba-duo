@@ -10,12 +10,18 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 /**
  * The companion screen's model: bindings, CSS resolution per node, lists, tabs,
  * bars and images. Rendering itself is covered by PackScreenshotTest.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class CompanionTreeTest {
 
     private val defaultCss = CssParser.parse(File("src/main/assets/companion/default.css").readText())
@@ -152,6 +158,7 @@ class CompanionTreeTest {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun imagesLoadByKeyAndSpritesRetryUntilDecoded() {
         val requested = mutableListOf<String>()
         var spriteReady = false

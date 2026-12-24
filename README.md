@@ -112,6 +112,18 @@ for firmware requirements, controller mappings and suspend support.
   so the screen follows along as you play.
 - **Touch** - tabs, buttons and pages you can tap through; the controller keeps
   driving the game whichever screen has focus.
+- **Android controller** - open **Quick menu → Companion screen** to pause
+  gameplay. On single- and dual-screen devices, you can also assign **Toggle
+  Companion Focus** under **Settings → Controller → Hotkeys**. It starts unassigned.
+  Press your button or combination once to control the pack and again to resume play.
+  If a single button takes over a pack control, **Select** replaces it while paused.
+  For example, with **X** assigned, use **Select** to delete or pick up an item.
+  Use the D-pad to highlight a control, **A** to select it and **B**
+  to go back. In a text field, use **A** to type, **Y** to change case, **X**
+  to delete, **L1** for a space and **Start** to submit.
+  On a draggable item, press **X** to pick it up, move to a destination and
+  press **A** to drop or **B** to cancel. Use **L1/R1** to scroll up/down or
+  zoom out/in on a map. Press **Y** to pan with the D-pad and **B** to stop panning.
 - **Pages that open by themselves** - a pack can switch pages when something happens
   in the game, like FireRed's battle page opening when a battle starts and closing
   when it ends.
@@ -177,6 +189,15 @@ all of them in a folder you choose with the system folder picker:
   and the folder catches up once it's back.
 - Companion packs and the ROM list stay private.
 
+On Android, overwriting a slot from **Save state** keeps its previous version
+on the device. Open **Load state** and scroll past the numbered slots to find
+**Previous save in slot**. The extra recovery copies stay in private storage.
+
+Before a Companion Pack can write to game memory, Android saves a recovery
+state. If that fails, the pack cannot write. **Load state** lists **Before pack
+changes** and, on later sessions, **Before pack changes this session**. These
+recovery files also stay on the device.
+
 To back up, copy the folder. To move to another device, copy it there and pick it as
 the save folder: each game finds its saves by checksum, whatever the file is called.
 
@@ -198,7 +219,7 @@ These are the defaults. Change them in **Settings > Controller**.
 - **Button mapping** lists every game button and the Thor button that presses it. Pick a
   row, press a button, done. A button used elsewhere swaps places with it. **Reset to
   default** restores the table above.
-- **Hotkeys** has eight actions: open the quick menu, fast-forward (hold or toggle), rewind (hold),
+- **Hotkeys** has nine actions: open the quick menu, toggle companion focus, fast-forward (hold or toggle), rewind (hold),
   quick save state, quick load state, next and previous save slot, and exit game. Each
   is one button, or the **hotkey button** plus a button. The hotkey button is none by
   default. While you hold it nothing reaches the game; a button it shares with a game

@@ -66,12 +66,12 @@ class CartridgeCarousel(
         })
     }
 
-    fun submit(entries: List<RomEntry>, packs: Set<String>, packUpdates: Set<String>, keepFileName: String?) {
+    fun submit(entries: List<RomEntry>, packs: Set<String>, packUpdates: Set<String>, keepKey: String?) {
         items = entries
         packCodes = packs
         packUpdateCodes = packUpdates
         adapter.notifyDataSetChanged()
-        val target = entries.indexOfFirst { it.fileName == keepFileName }.takeIf { it >= 0 }
+        val target = entries.indexOfFirst { it.libraryKey == keepKey }.takeIf { it >= 0 }
             ?: selected.coerceIn(0, (entries.size - 1).coerceAtLeast(0))
         selected = -1
         if (entries.isEmpty()) { onSelected(-1); return }

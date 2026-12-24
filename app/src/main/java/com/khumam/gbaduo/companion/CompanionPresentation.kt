@@ -29,12 +29,13 @@ class CompanionPresentation(
 ) : Presentation(context, display) {
 
     private val owner = ComposeHostOwner()
+    private val textFocus: (Boolean) -> Unit = { editing -> window?.setTextEntry(editing) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window?.setUpForCompanion()
         if (controller != null) {
-            controller.onTextFocus = { editing -> window?.setTextEntry(editing) }
+            controller.onTextFocus = textFocus
             setContentView(companionView(context, owner, controller))
         } else {
             setContentView(blank?.invoke(context) ?: View(context))
@@ -42,7 +43,7 @@ class CompanionPresentation(
     }
 
     override fun onStop() {
-        controller?.onTextFocus = {}
+        controller?.let { if (it.onTextFocus === textFocus) it.onTextFocus = {} }
         owner.destroy()
         super.onStop()
     }

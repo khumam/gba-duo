@@ -471,7 +471,7 @@ class LibraryActivity : Activity() {
 
     private fun showSelected(index: Int) {
         val entry = carousel.items.getOrNull(index) ?: return
-        prefs.edit().putString(KEY_LAST_SELECTED, entry.fileName).apply()
+        prefs.edit().putString(KEY_LAST_SELECTED, entry.libraryKey).apply()
         gameTitle.text = GameTitle.display(entry.fileName, entry.title)
         tagPlatform.text = entry.platform.label
         tagCode.text = entry.gameCode
@@ -503,15 +503,17 @@ class LibraryActivity : Activity() {
         filter = next
         prefs.edit().putString(KEY_FILTER, next.id).apply()
         renderFilter()
-        showFiltered(keep = selectedEntry()?.fileName)
+        showFiltered(keep = selectedEntry()?.libraryKey)
     }
 
     /** Puts [filter]'s games on the shelf, keeping [keep] selected if it's among them, else the first game. */
     private fun showFiltered(keep: String?) {
         val shown = ShelfFilter.apply(allEntries, filter, filterPackCodes, marks)
-        val target = shown.firstOrNull { it.fileName == keep } ?: shown.firstOrNull()
+        val target = shown.firstOrNull { it.libraryKey == keep }
+            ?: shown.firstOrNull { it.fileName == keep } // selection saved by an older release
+            ?: shown.firstOrNull()
         gameList.submit(shown)
-        carousel.submit(shown, packCodes, packUpdateCodes, keepFileName = target?.fileName)
+        carousel.submit(shown, packCodes, packUpdateCodes, keepKey = target?.libraryKey)
     }
 
     private fun toggleView() {
@@ -534,12 +536,12 @@ class LibraryActivity : Activity() {
     /** Adds or removes the selected game from Favorites; on the Favorites shelf, the last one removed sends you back to All. */
     private fun toggleFavorite() {
         val entry = selectedEntry() ?: return
-        marks = GameMarksStore.setFavorite(this, entry.fileName, !marks.isFavorite(entry.fileName))
+        marks = GameMarksStore.setFavorite(this, entry.libraryKey, !marks.isFavorite(entry.libraryKey))
         renderFavorite(entry)
         if (filter == LibraryFilter.Favorites) {
             val valid = ShelfFilter.valid(filter, allEntries, filterPackCodes, marks)
             if (valid != filter) { filter = valid; prefs.edit().putString(KEY_FILTER, valid.id).apply(); renderFilter() }
-            showFiltered(keep = entry.fileName)
+            showFiltered(keep = entry.libraryKey)
         }
     }
 
@@ -551,7 +553,7 @@ class LibraryActivity : Activity() {
     }
 
     private fun renderFavorite(entry: RomEntry) {
-        val favorite = marks.isFavorite(entry.fileName)
+        val favorite = marks.isFavorite(entry.libraryKey)
         val text = getString(if (favorite) R.string.favorite_remove else R.string.favorite_add)
         // The icon is only ever a line heart; a favorite shows as a pink button face.
         listOf(R.id.favorite_button, R.id.split_favorite).forEach { id ->
@@ -601,13 +603,13 @@ class LibraryActivity : Activity() {
             val (entries, codes, updateCodes) = result.getOrDefault(Triple(emptyList<RomEntry>(), emptySet(), emptySet()))
             allEntries = entries
             GameMarksStore.setGameCount(this, entries.size)   // the second screen's clock
-            marks = GameMarksStore.load(this)   // played games move up Recent between visits
+            marks = GameMarksStore.loadForShelf(this, entries)   // played games move up Recent between visits
             packCodes = codes
             filterPackCodes = codes.map { it.uppercase() }.toSet() + packUpdates.catalogGameCodes()
             packUpdateCodes = updateCodes
             val valid = ShelfFilter.valid(filter, entries, filterPackCodes, marks)
             if (valid != filter) { filter = valid; renderFilter() }
-            showFiltered(keep = selectedEntry()?.fileName ?: prefs.getString(KEY_LAST_SELECTED, null))
+            showFiltered(keep = selectedEntry()?.libraryKey ?: prefs.getString(KEY_LAST_SELECTED, null))
             updateHud(entries)
             when {
                 entries.isNotEmpty() -> showShelf()
@@ -763,7 +765,7 @@ class LibraryActivity : Activity() {
             onResult = { result ->
                 // The selection may have moved on while the checksum was read, or the library left (a game started):
                 // a shelf opened now would land on the game's second screen.
-                if (!CompanionShelfActivity.libraryShown || selectedEntry()?.fileName != entry.fileName) return@background
+                if (!CompanionShelfActivity.libraryShown || selectedEntry()?.libraryKey != entry.libraryKey) return@background
                 result.onSuccess { crc ->
                     val extras = Intent()
                         .putExtra(CompanionShelfActivity.EXTRA_PLATFORM_ID, entry.platform.id)
